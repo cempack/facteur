@@ -138,14 +138,22 @@ export function cleanText(text: string): string {
     .trim();
 }
 
+/** the first `max` UTF-16 units, minus a high surrogate left alone at the end (emoji would print as �) */
+function cutUnits(text: string, max: number): string {
+  const end = max > 0 && isHighSurrogate(text.charCodeAt(max - 1)) ? max - 1 : max;
+  return text.slice(0, end);
+}
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+
 export function snippetOf(text: string, max = 200): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? flat.slice(0, max - 1).trimEnd() + "…" : flat;
+  return flat.length > max ? cutUnits(flat, max - 1).trimEnd() + "…" : flat;
 }
 
 export function truncate(text: string, max: number): { text: string; truncated: boolean } {
   if (text.length <= max) return { text, truncated: false };
-  return { text: text.slice(0, max).trimEnd(), truncated: true };
+  return { text: cutUnits(text, max).trimEnd(), truncated: true };
 }
 
 /** unfolded header lines from a raw header block, lower-cased names → values */
