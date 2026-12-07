@@ -19,19 +19,33 @@ const drivePaths = z.array(drivePath).min(1).max(100);
 
 const kb = (n?: number) => (n === undefined ? "-" : n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : mb(n));
 
-function line(n: DriveNode, path: string, tz?: string): string {
+/** names are written by whoever shared them: show control characters as escapes so a name can't fake a line */
+export function showName(s: string): string {
+  return s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/** strict base64 (whitespace allowed): Buffer.from would silently drop bad characters, a "data:" prefix included */
+export function decodeBase64(s: string): Buffer {
+  const clean = s.replace(/\s/g, "");
+  if (!/^[A-Za-z0-9+/\-_]*={0,2}$/.test(clean) || clean.replace(/=+$/, "").length % 4 === 1) {
+    throw new Error('content_base64 is not valid base64 (send the bare base64 data, without a "data:...;base64," prefix; or use text)');
+  }
+  return Buffer.from(clean, "base64");
+}
+
+export function line(n: DriveNode, path: string, tz?: string): string {
   const kind = n.type === "folder" ? "dir " : n.type === "file" ? "file" : n.type;
   const size = n.type === "folder" ? "" : ` ${kb(nodeSize(n))}`;
   const when = n.activeRevision?.claimedModificationTime ?? n.modificationTime;
   const flags = [n.isShared && "shared", n.isSharedByUrl && "link", n.trashTime && "trashed"].filter(Boolean).join(",");
-  return `${kind} ${when ? localDate(when, tz) : ""}${size} ${path}${n.type === "folder" ? "/" : ""}${flags ? ` [${flags}]` : ""}`;
+  return `${kind} ${when ? localDate(when, tz) : ""}${size} ${showName(path)}${n.type === "folder" ? "/" : ""}${flags ? ` [${flags}]` : ""}`;
 }
 
 function renderInfo(path: string, n: DriveNode, tz?: string, folderSize?: Record<string, unknown>): string {
   const author = (a?: { ok: boolean; value?: unknown }) => (a?.ok ? (a.value ?? "anonymous") : a ? "unverified" : undefined);
   const rows: [string, unknown][] = [
     ["Path", path],
-    ["Name", nodeName(n)],
+    ["Name", showName(nodeName(n))],
     ["Type", n.type + (n.mediaType ? ` (${n.mediaType})` : "")],
     ["Size", n.type === "folder" ? undefined : kb(nodeSize(n))],
     ["Folder size", folderSize ? Object.entries(folderSize).map(([k, v]) => `${k}: ${typeof v === "number" ? kb(v) : String(v)}`).join(", ") : undefined],
@@ -218,7 +232,7 @@ export function registerDriveTools(server: McpServer, ctx: ToolContext & { drive
       } else if (body !== undefined) {
         data = Buffer.from(body, "utf8");
       } else {
-        data = Buffer.from(content_base64!, "base64");
+        data = decodeBase64(content_base64!);
       }
       if (!name) throw new Error("filename is required");
       if (data.length > ctx.cfg.maxAttachmentBytes) throw new Error(`the file is ${mb(data.length)}, over the ${mb(ctx.cfg.maxAttachmentBytes)} limit`);
