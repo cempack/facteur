@@ -264,12 +264,10 @@ export class OAuthProvider {
     const grant = h ? grants.find((g) => sameHash(g.refresh_hash, h)) : undefined;
     if (!grant || grant.refresh_expires < Date.now()) throw new OAuthError("invalid_grant", "the refresh token is invalid or expired");
     if (grant.client_id !== client.client_id) throw new OAuthError("invalid_grant", "the refresh token belongs to another client");
-    let scopes = grant.scopes;
-    if (body.scope) {
-      const asked = body.scope.split(/\s+/).filter(Boolean);
-      if (asked.some((s) => !grant.scopes.includes(s))) throw new OAuthError("invalid_scope", "can't widen scopes on refresh");
-      scopes = asked;
-    }
+    // RFC 6749 6: a narrower scope applies to the access token issued now; the grant keeps its scopes
+    const asked = (body.scope ?? "").split(/\s+/).filter(Boolean);
+    if (asked.some((s) => !grant.scopes.includes(s))) throw new OAuthError("invalid_scope", "can't widen scopes on refresh");
+    const scopes = asked.length ? asked : grant.scopes;
     const now = Date.now();
     const access = token("fct_at");
     const refresh = token("fct_rt");
@@ -278,7 +276,7 @@ export class OAuthProvider {
     grant.refresh_expires = now + REFRESH_TTL;
     grant.access_hash = hash(access);
     grant.access_expires = now + ACCESS_TTL;
-    grant.scopes = scopes;
+    grant.access_scopes = asked.length ? scopes : undefined;
     grant.last_used_at = now;
     client.last_used_at = now;
     this.store.save(true);
@@ -316,7 +314,7 @@ export class OAuthProvider {
       grant.last_used_at = now;
       this.store.save();
     }
-    return { clientId: grant.client_id, scopes: grant.scopes, expiresAt: Math.floor(grant.access_expires / 1000), resource: grant.resource, grantId: grant.id };
+    return { clientId: grant.client_id, scopes: grant.access_scopes ?? grant.scopes, expiresAt: Math.floor(grant.access_expires / 1000), resource: grant.resource, grantId: grant.id };
   }
 
   /** RFC 7009: always "ok", whether or not the token existed */
