@@ -87,3 +87,43 @@ describe("pass item layout from pass-cli 2.7", () => {
     expect([...new Set(v.revealable)].sort()).toEqual(["Security answer", "note", "password", "totp_uri"]);
   });
 });
+
+describe("pass safe view for every item type", () => {
+  it("keeps card, identity, SSH, wifi and text-field secrets out of the output", () => {
+    const cases: [string, Record<string, unknown>, string[]][] = [
+      [
+        "card",
+        { content: { title: "Visa", content: { CreditCard: { cardholder_name: "A B", card_type: "visa", number: "4111111111111111", verification_number: "737", pin: "4321", expiration_date: "2030-01" } } } },
+        ["4111111111111111", "737", "4321"],
+      ],
+      [
+        "identity",
+        { content: { title: "ID", content: { Identity: { full_name: "A B", social_security_number: "185013355555555", passport_number: "P123456", license_number: "L9" } } } },
+        ["185013355555555", "P123456", "L9"],
+      ],
+      ["ssh", { content: { title: "key", content: { SshKey: { private_key: "-----BEGIN OPENSSH PRIVATE KEY-----", public_key: "ssh-ed25519 AAAAC3" } } } }, ["BEGIN OPENSSH", "AAAAC3"]],
+      ["wifi", { content: { title: "wifi", content: { Wifi: { ssid: "home", password: "wpa-s3cret", security: "WPA2" } } } }, ["wpa-s3cret"]],
+      [
+        "text custom fields",
+        {
+          content: {
+            title: "misc",
+            extra_fields: [
+              { name: "PIN code", content: { Text: "4321" } },
+              { name: "Backup codes", content: { Text: "11-22-33" } },
+              { name: "Passport number", content: { Text: "P999888" } },
+              { name: "Security answer", content: { Text: "blue-tiger" } },
+              { name: "Customer no", content: { Text: "998877" } },
+            ],
+          },
+        },
+        ["4321", "11-22-33", "P999888", "blue-tiger"],
+      ],
+    ];
+    for (const [name, raw, secrets] of cases) {
+      const out = renderItem(viewItem(raw, "pass://s/i"));
+      for (const s of secrets) expect(out, name).not.toContain(s);
+    }
+    expect(renderItem(viewItem(cases[4]![1], "pass://s/i"))).toContain("Customer no: 998877");
+  });
+});
