@@ -77,6 +77,19 @@ describe("oauth", () => {
     expect(p.verify("y".repeat(32))).toBeUndefined();
   });
 
+  it("caps unapproved clients even when exactly 500 are approved", () => {
+    const store = new OAuthStore(join(mkdtempSync(join(tmpdir(), "facteur-")), "oauth.json"));
+    const now = Date.now();
+    for (let i = 0; i < 500; i++) {
+      const client_id = `approved-${i}`;
+      store.clients().push({ client_id, redirect_uris: ["https://claude.ai/cb"], token_endpoint_auth_method: "none", created_at: now });
+      store.grants().push({ id: `g${i}`, client_id, scopes: SCOPES, resource: ISSUER, created_at: now, access_hash: "", access_expires: now, refresh_hash: "", refresh_expires: now + 86_400_000 });
+    }
+    for (let i = 0; i < 10; i++) store.addClient({ client_id: `pending-${i}`, redirect_uris: ["https://claude.ai/cb"], token_endpoint_auth_method: "none", created_at: now });
+    expect(store.clients().length).toBe(500);
+    expect(store.clients().every((c) => c.client_id.startsWith("approved-"))).toBe(true);
+  });
+
   it("signs and expires blobs", () => {
     const s = sign("k", { a: 1 }, 1000);
     expect(unsign<{ a: number }>("k", s)?.a).toBe(1);

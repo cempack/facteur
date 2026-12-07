@@ -132,7 +132,9 @@ export class OAuthStore {
     // hard cap, oldest unapproved first
     if (this.state.clients.length > 500) {
       const keep = this.state.clients.filter((c) => approved.has(c.client_id));
-      const rest = this.state.clients.filter((c) => !approved.has(c.client_id)).slice(-(500 - keep.length));
+      const unapproved = this.state.clients.filter((c) => !approved.has(c.client_id));
+      // keep the newest; slice(-0) would keep everything when exactly 500 are approved
+      const rest = unapproved.slice(Math.max(0, unapproved.length - Math.max(0, 500 - keep.length)));
       this.state.clients = [...keep, ...rest];
     }
   }
