@@ -56,11 +56,25 @@ describe("oauth", () => {
     const { p } = setup();
     const c = p.register({ redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] }) as { client_id: string };
     const code = authorize(p, c.client_id).searchParams.get("code")!;
-    expect(() => p.token({ grant_type: "authorization_code", code, code_verifier: "w".repeat(50), client_id: c.client_id })).toThrow(/PKCE/);
+    expect(() => p.token({ grant_type: "authorization_code", code, code_verifier: "w".repeat(50), client_id: c.client_id, redirect_uri: "https://claude.ai/api/mcp/auth_callback" })).toThrow(/PKCE/);
     expect(() => p.parseAuthorize({ client_id: c.client_id, redirect_uri: "https://evil.example/cb", response_type: "code", code_challenge: challenge, code_challenge_method: "S256" })).toThrow(/redirect_uri/);
     expect(() => p.register({ redirect_uris: ["http://evil.example/cb"] })).toThrow();
     expect(() => p.register({ redirect_uris: ["javascript:alert(1)"] })).toThrow();
     expect(p.register({ redirect_uris: ["http://localhost:3334/callback", "cursor://anysphere.cursor-retrieval/oauth/callback"] })).toHaveProperty("client_id");
+  });
+
+  it("requires redirect_uri at the token endpoint when it was sent at authorize", () => {
+    const { p } = setup();
+    const uri = "https://claude.ai/api/mcp/auth_callback";
+    const c = p.register({ redirect_uris: [uri] }) as { client_id: string };
+    const code = authorize(p, c.client_id).searchParams.get("code")!;
+    expect(() => p.token({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: c.client_id })).toThrow(/redirect_uri mismatch/);
+    // the failed exchange still burns the code
+    expect(() => p.token({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: c.client_id, redirect_uri: uri })).toThrow(/invalid or expired/);
+    // a single registered URI, never sent at authorize: the token request may omit it
+    const req = p.parseAuthorize({ client_id: c.client_id, response_type: "code", code_challenge: challenge, code_challenge_method: "S256" });
+    const code2 = new URL(p.approve(req, ["mail.read"])).searchParams.get("code")!;
+    expect(p.token({ grant_type: "authorization_code", code: code2, code_verifier: verifier, client_id: c.client_id }).scope).toBe("mail.read");
   });
 
   it("requires PKCE and checks the resource", () => {
