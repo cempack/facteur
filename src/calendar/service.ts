@@ -147,6 +147,9 @@ export class CalendarService {
   }
 }
 
+/** upper bound on recurrence steps walked per series (guards rules with no end) */
+const MAX_STEPS = 100_000;
+
 /** every occurrence of every event that overlaps [from, to) */
 export function expand(calendar: string, comp: ICAL.Component, from: Date, to: Date): CalEvent[] {
   const out: CalEvent[] = [];
@@ -168,15 +171,22 @@ export function expand(calendar: string, comp: ICAL.Component, from: Date, to: D
     }
     const it = ev.iterator();
     const duration = (ev.endDate?.toJSDate().getTime() ?? ev.startDate.toJSDate().getTime()) - ev.startDate.toJSDate().getTime();
-    for (let next = it.next(), n = 0; next && n < 5000; next = it.next(), n++) {
+    // the cap counts steps from DTSTART, so a long-running series must not run out before `from`
+    for (let next = it.next(), n = 0; next && n < MAX_STEPS; next = it.next(), n++) {
       const s = next.toJSDate();
       if (s >= to) break;
       const e = new Date(s.getTime() + duration);
       if (e <= from) continue;
-      const o = overrides.get(`${ev.uid}|${s.getTime()}`);
-      if (o) out.push(toEvent(calendar, o, o.startDate.toJSDate(), o.endDate?.toJSDate() ?? o.startDate.toJSDate(), true));
-      else out.push(toEvent(calendar, ev, s, e, true));
+      if (overrides.has(`${ev.uid}|${s.getTime()}`)) continue; // replaced by its override below
+      out.push(toEvent(calendar, ev, s, e, true));
     }
+  }
+  // moved or edited occurrences are checked against the window by their new time,
+  // so one moved into the window from outside it still shows up, and one moved out doesn't
+  for (const o of overrides.values()) {
+    const s = o.startDate.toJSDate();
+    const e = o.endDate?.toJSDate() ?? s;
+    if (e > from && s < to) out.push(toEvent(calendar, o, s, e, true));
   }
   return out.filter((e) => e.status?.toUpperCase() !== "CANCELLED");
 }
