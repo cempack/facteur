@@ -39,6 +39,11 @@ export class Audit {
       .catch((e) => log.warn("audit write failed", { error: String(e) }));
   }
 
+  /** resolves once every entry recorded so far is on disk (used at shutdown) */
+  flush(): Promise<unknown> {
+    return this.ready;
+  }
+
   /** the newest entries first (reads only the end of the file) */
   async recent(limit = 300): Promise<AuditEntry[]> {
     await this.ready;

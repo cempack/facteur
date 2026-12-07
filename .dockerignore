@@ -4,4 +4,6 @@ data
 .github
 test
 .env
+.env.*
+.claude
 README.md
