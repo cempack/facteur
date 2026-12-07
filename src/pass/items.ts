@@ -25,6 +25,9 @@ const TYPES = new Set(["Login", "Note", "Alias", "CreditCard", "Identity", "SshK
 
 const SECRET = /pass(word|phrase|code)?$|totp|otp|secret|private|cvv|cvc|pin$|^number$|cardnumber|token|recovery|^note$|^notes$|^content$|seed|mnemonic|license|^key$/i;
 
+/** custom "text" fields are shown only if their name doesn't look like one of these (PIN code, backup codes, passport number...) */
+const SECRET_NAME = /pin(code)?$|codes?$|answer|number$|passport|social|ssn|iban|backup/i;
+
 export interface ItemView {
   ref?: string;
   title: string;
@@ -109,7 +112,8 @@ export function viewItem(raw: Record<string, unknown>, ref?: string): ItemView {
         value = str(x) ?? str((x as Record<string, unknown> | undefined)?.value);
       }
     }
-    if (type === "text" && value && !SECRET.test(norm(name))) view.customVisible[name] = value;
+    const n = norm(name);
+    if (type === "text" && value && !SECRET.test(n) && !SECRET_NAME.test(n)) view.customVisible[name] = value;
     else if (value || type !== "text") view.revealable.push(name);
   };
 
