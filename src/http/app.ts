@@ -64,7 +64,9 @@ export function createApp(cfg: Config, deps: Deps) {
       await deps.mail.pool.withClient((c) => c.noop());
       res.json({ ok: true, imap: true });
     } catch (e) {
-      res.status(503).json({ ok: false, imap: false, error: (e as Error).message });
+      // the raw error can carry server, account or protocol details: keep it in the log only
+      log.error("healthz deep check failed", { error: (e as Error).message });
+      res.status(503).json({ ok: false, imap: false });
     }
   });
 
