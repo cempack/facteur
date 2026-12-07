@@ -22,28 +22,39 @@ export interface SearchInput {
   has_attachment?: boolean;
 }
 
-/** parse "2026-11-04", an ISO timestamp, "today", "yesterday" or "7d"/"2w"/"3m"/"1y" (ago) */
+const PARIS_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" });
+
+/** midnight UTC of the Europe/Paris calendar day containing `instant` (imapflow formats dates from UTC) */
+function parisDay(instant: Date): Date {
+  const [y, m, d] = PARIS_DAY.format(instant).split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d));
+}
+
+/** parse "2026-11-04", an ISO timestamp, "today", "yesterday" or "7d"/"2w"/"3m"/"1y" (ago), as a Europe/Paris day */
 export function parseDate(value: string, now = new Date()): Date {
   const v = value.trim().toLowerCase();
-  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  if (v === "today") return startOfDay(now);
-  if (v === "yesterday") return startOfDay(new Date(now.getTime() - 86_400_000));
+  if (v === "today") return parisDay(now);
+  if (v === "yesterday") {
+    const d = parisDay(now);
+    d.setUTCDate(d.getUTCDate() - 1);
+    return d;
+  }
   const rel = /^(\d+)\s*(d|day|days|w|week|weeks|m|month|months|y|year|years)( ago)?$/.exec(v);
   if (rel) {
     const n = Number(rel[1]);
     const unit = rel[2]![0];
-    const d = startOfDay(now);
-    if (unit === "d") d.setDate(d.getDate() - n);
-    else if (unit === "w") d.setDate(d.getDate() - 7 * n);
-    else if (unit === "m") d.setMonth(d.getMonth() - n);
-    else d.setFullYear(d.getFullYear() - n);
+    const d = parisDay(now);
+    if (unit === "d") d.setUTCDate(d.getUTCDate() - n);
+    else if (unit === "w") d.setUTCDate(d.getUTCDate() - 7 * n);
+    else if (unit === "m") d.setUTCMonth(d.getUTCMonth() - n);
+    else d.setUTCFullYear(d.getUTCFullYear() - n);
     return d;
   }
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) {
     throw new Error(`can't read the date "${value}": use YYYY-MM-DD, an ISO date, "today", "yesterday" or a span like "7d", "2w", "3m"`);
   }
-  return d;
+  return parisDay(d);
 }
 
 /** SearchInput → imapflow's search object (attachments are filtered later) */
