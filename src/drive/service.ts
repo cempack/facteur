@@ -277,6 +277,22 @@ export interface ShareInfo {
   editorsCanShare?: boolean;
 }
 
+/** kill a CLI transfer once the bytes under `dir` pass `maxBytes` */
+export interface DiskWatch {
+  dir: string;
+  maxBytes: number;
+}
+
+async function dirBytes(dir: string): Promise<number> {
+  let total = 0;
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) total += await dirBytes(p);
+    else total += await stat(p).then((s) => s.size, () => 0);
+  }
+  return total;
+}
+
 // ---------- the service ----------
 
 export class DriveService {
@@ -326,24 +342,31 @@ export class DriveService {
   }
 
   /** run one CLI command and parse its JSON output */
-  async run<T = unknown>(args: string[], opts: { timeoutMs?: number } = {}): Promise<T> {
-    const job = this.queue.then(() => this.exec(args, opts.timeoutMs ?? this.cfg.timeoutMs));
+  async run<T = unknown>(args: string[], opts: { timeoutMs?: number; watch?: DiskWatch } = {}): Promise<T> {
+    const job = this.queue.then(() => this.exec(args, opts.timeoutMs ?? this.cfg.timeoutMs, opts.watch));
     this.queue = job.catch(() => undefined);
     return (await job) as T;
   }
 
-  private async exec(args: string[], timeoutMs: number): Promise<unknown> {
+  private async exec(args: string[], timeoutMs: number, watch?: DiskWatch): Promise<unknown> {
     await this.ensureDir();
     const started = Date.now();
     // the command name only: paths and names can be private
     const what = args.slice(0, 2).join(" ");
     return new Promise((resolve, reject) => {
+      let overLimit = false;
+      let poll: NodeJS.Timeout | undefined;
       const child = execFile(
         this.cfg.bin,
         args,
         { env: this.env(), timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 32 * 1024 * 1024, windowsHide: true, cwd: this.cfg.dir },
         (err, stdout, stderr) => {
           const ms = Date.now() - started;
+          if (poll) clearInterval(poll);
+          if (overLimit) {
+            log.warn("drive transfer over limit", { cmd: what, ms });
+            return reject(new Error(`the download is over the ${mb(watch!.maxBytes)} limit`));
+          }
           if (err) {
             const e = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string };
             if (e.code === "ENOENT") {
@@ -367,6 +390,23 @@ export class DriveService {
       );
       // the CLI prompts on conflicts without a strategy; never let it wait
       child.stdin?.end();
+      // stop a download as soon as its temp dir passes the limit, not after the whole file is written
+      if (watch) {
+        let busy = false;
+        poll = setInterval(() => {
+          if (busy || overLimit) return;
+          busy = true;
+          dirBytes(watch.dir)
+            .then((n) => {
+              if (n > watch.maxBytes && child.exitCode === null && !overLimit) {
+                overLimit = true;
+                child.kill("SIGKILL");
+              }
+            })
+            .catch(() => undefined)
+            .finally(() => (busy = false));
+        }, 100);
+      }
     });
   }
 
@@ -436,7 +476,10 @@ export class DriveService {
     const dir = await mkdtemp(join(tmpdir(), "facteur-drive-"));
     try {
       await chmod(dir, 0o700);
-      const summary = await this.run<TransferSummary>(driveArgs.download(path, dir), { timeoutMs: this.cfg.transferTimeoutMs });
+      const summary = await this.run<TransferSummary>(driveArgs.download(path, dir), {
+        timeoutMs: this.cfg.transferTimeoutMs,
+        watch: { dir, maxBytes },
+      });
       if (summary?.failedItems) throw new Error(`download failed: ${summary.failures?.[0]?.error ?? "unknown error"}`);
       const files = await readdir(dir);
       const file = files[0];
