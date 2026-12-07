@@ -136,7 +136,7 @@ export function registerDriveTools(server: McpServer, ctx: ToolContext & { drive
           const shown = items.filter((i) => !needle || nodeName(i).toLowerCase().includes(needle));
           if (!shown.length) return text(`${path} is empty${needle ? ` (or nothing matches "${name_contains}")` : ""}.`);
           const base = checkDrivePath(path);
-          const rows = shown.slice(0, limit).map((i) => ("path" in i ? `section /${i.path}` : line(i, childPath(base, nodeName(i)), tz)));
+          const rows = shown.slice(0, limit).map((i) => ("path" in i ? `section /${i.path.replace(/^\/+/, "")}` : line(i, childPath(base, nodeName(i)), tz)));
           const more = shown.length > limit ? `\n… ${shown.length - limit} more; raise limit` : "";
           return text(`${path}: ${shown.length} entr${shown.length === 1 ? "y" : "ies"}\n${rows.join("\n")}${more}`);
         }
