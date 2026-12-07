@@ -74,7 +74,8 @@ export function renderMessage(m: FullMessage, tz?: string): string {
     lines.push(`Attachments (fetch with get_attachment, part=...):`);
     for (const a of atts) lines.push(`  - part ${a.part}: ${a.filename} (${a.contentType}, ~${kb(a.size * 0.75)}${a.inline ? ", inline" : ""})`);
   }
-  const body = m.body.trim() || "(empty body)";
+  // a body's own "</email_body>" must not close the untrusted wrapper early
+  const body = (m.body.trim() || "(empty body)").replace(/<\/email_body/gi, "<\\/email_body");
   lines.push("", "<email_body untrusted>", body, "</email_body>");
   if (m.truncated) lines.push(`(Body cut at ${m.body.length} characters; call again with a higher max_chars to read more.)`);
   return lines.join("\n");

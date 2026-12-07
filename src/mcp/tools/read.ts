@@ -103,7 +103,8 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
         return { content: [intro, { type: "image", data: file.data.toString("base64"), mimeType: type }] };
       }
       if (type.startsWith("text/") || /json|xml|csv|calendar|javascript|yaml/.test(type)) {
-        const body = file.data.toString("utf8");
+        // a file's own "</attachment>" must not close the untrusted wrapper early
+        const body = file.data.toString("utf8").replace(/<\/attachment/gi, "<\\/attachment");
         return { content: [intro, { type: "text", text: `<attachment untrusted>\n${body}\n</attachment>` }] };
       }
       return {
