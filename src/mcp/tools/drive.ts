@@ -79,14 +79,16 @@ function renderItems(verb: string, paths: string[], items: ItemResult[]): string
   return lines.join("\n");
 }
 
-function fileContent(label: string, uri: string, contentType: string, data: Buffer): ToolResult {
+export function fileContent(label: string, uri: string, contentType: string, data: Buffer): ToolResult {
   const intro = { type: "text" as const, text: label };
   const type = contentType.toLowerCase();
   if (/^image\/(png|jpe?g|gif|webp)$/.test(type)) {
     return { content: [intro, { type: "image", data: data.toString("base64"), mimeType: type }] };
   }
   if (type.startsWith("text/") || /json|xml|csv|calendar|javascript|yaml|markdown/.test(type)) {
-    return { content: [intro, { type: "text", text: `<file untrusted>\n${data.toString("utf8")}\n</file>` }] };
+    // a file's own "</file>" must not close the untrusted wrapper early
+    const body = data.toString("utf8").replace(/<\/file/gi, "<\\/file");
+    return { content: [intro, { type: "text", text: `<file untrusted>\n${body}\n</file>` }] };
   }
   return { content: [intro, { type: "resource", resource: { uri, mimeType: type, blob: data.toString("base64") } }] };
 }
