@@ -217,8 +217,9 @@ export class PassService {
     return new Promise((resolve, reject) => {
       const child = execFile(this.cfg.bin, args, { env, timeout: 45_000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
         if (err) {
-          // never echo stdin or stdout (they may hold secrets); stderr is the CLI's own message
-          const msg = String(stderr || err.message).replace(/pst_[A-Za-z0-9_:+/=-]+/g, "pst_***").trim().split("\n").slice(-3).join(" ");
+          // never echo stdin, stdout or err.message (Node's message includes argv, and --field carries new passwords); stderr is the CLI's own message
+          const why = err.killed ? "timed out" : err.signal ? `stopped by ${err.signal}` : "failed";
+          const msg = (String(stderr ?? "").trim() || why).replace(/pst_[A-Za-z0-9_:+/=-]+/g, "pst_***").trim().split("\n").slice(-3).join(" ");
           return reject(new Error(`pass-cli ${args[0]} ${args[1] ?? ""}: ${msg || "failed"}`.trim()));
         }
         resolve(stdout);
