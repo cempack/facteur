@@ -7,6 +7,12 @@ import type { FullMessage, SearchResult } from "../mail/service.ts";
  * message per block, ids first. Mail content is fenced as untrusted.
  */
 
+/**
+ * A header value on one line. Mail headers can hold newlines, and a forged
+ * "<email_body untrusted>" or "</email_body>" in one must not look like a wrapper.
+ */
+const line = (v: string) => v.replace(/[\r\n]+/g, " ").replace(/<(\/?)(email_body|attachment)/gi, "<\\$1$2");
+
 const kb = (n?: number) => (n === undefined ? "" : n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 export function localDate(iso?: string, timeZone?: string): string {
@@ -22,9 +28,9 @@ function flags(s: Summary): string {
 }
 
 export function renderSummary(s: Summary, tz?: string): string {
-  const lines = [`• ${s.id}  ${localDate(s.date, tz)}${flags(s) ? `  [${flags(s)}]` : ""}`, `  From: ${s.from || "?"}`, `  To: ${s.to || "?"}`];
-  if (s.cc) lines.push(`  Cc: ${s.cc}`);
-  lines.push(`  Subject: ${s.subject}`);
+  const lines = [`• ${s.id}  ${localDate(s.date, tz)}${flags(s) ? `  [${flags(s)}]` : ""}`, `  From: ${line(s.from) || "?"}`, `  To: ${line(s.to) || "?"}`];
+  if (s.cc) lines.push(`  Cc: ${line(s.cc)}`);
+  lines.push(`  Subject: ${line(s.subject)}`);
   if (s.snippet) lines.push(`  Preview: ${s.snippet}`);
   return lines.join("\n");
 }
@@ -58,21 +64,21 @@ export function renderMessage(m: FullMessage, tz?: string): string {
   const lines = [
     `Id: ${m.id}`,
     `Date: ${localDate(m.date, tz)}`,
-    `From: ${m.from}`,
-    `To: ${m.to}`,
-    ...(m.cc ? [`Cc: ${m.cc}`] : []),
-    ...(m.bcc ? [`Bcc: ${m.bcc}`] : []),
-    ...(m.replyTo ? [`Reply-To: ${m.replyTo}`] : []),
-    `Subject: ${m.subject}`,
+    `From: ${line(m.from)}`,
+    `To: ${line(m.to)}`,
+    ...(m.cc ? [`Cc: ${line(m.cc)}`] : []),
+    ...(m.bcc ? [`Bcc: ${line(m.bcc)}`] : []),
+    ...(m.replyTo ? [`Reply-To: ${line(m.replyTo)}`] : []),
+    `Subject: ${line(m.subject)}`,
     ...(flags(m) ? [`Status: ${flags(m)}`] : []),
     ...(m.labels?.length ? [`Labels: ${m.labels.join(", ")}`] : []),
-    ...(m.messageId ? [`Message-ID: ${m.messageId}`] : []),
-    ...(m.listUnsubscribe ? [`List-Unsubscribe: ${m.listUnsubscribe}`] : []),
+    ...(m.messageId ? [`Message-ID: ${line(m.messageId)}`] : []),
+    ...(m.listUnsubscribe ? [`List-Unsubscribe: ${line(m.listUnsubscribe)}`] : []),
   ];
   const atts = m.attachmentList;
   if (atts.length) {
     lines.push(`Attachments (fetch with get_attachment, part=...):`);
-    for (const a of atts) lines.push(`  - part ${a.part}: ${a.filename} (${a.contentType}, ~${kb(a.size * 0.75)}${a.inline ? ", inline" : ""})`);
+    for (const a of atts) lines.push(`  - part ${a.part}: ${line(a.filename)} (${a.contentType}, ~${kb(a.size * 0.75)}${a.inline ? ", inline" : ""})`);
   }
   // a body's own "</email_body>" must not close the untrusted wrapper early
   const body = (m.body.trim() || "(empty body)").replace(/<\/email_body/gi, "<\\/email_body");
