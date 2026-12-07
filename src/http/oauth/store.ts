@@ -28,6 +28,8 @@ export interface Grant {
   resource: string;
   created_at: number;
   last_used_at?: number;
+  /** scopes of the current access token when a refresh asked for fewer; the grant keeps `scopes` */
+  access_scopes?: string[];
   access_hash: string;
   access_expires: number;
   refresh_hash: string;

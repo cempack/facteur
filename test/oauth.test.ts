@@ -104,6 +104,37 @@ describe("oauth", () => {
     expect(store.clients().every((c) => c.client_id.startsWith("approved-"))).toBe(true);
   });
 
+  it("a narrower scope on refresh narrows only that access token, not the grant", () => {
+    const { p } = setup();
+    const uri = "https://claude.ai/api/mcp/auth_callback";
+    const c = p.register({ redirect_uris: [uri] }) as { client_id: string };
+    const code = authorize(p, c.client_id).searchParams.get("code")!;
+    const t = p.token({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: c.client_id, redirect_uri: uri });
+    const narrow = p.token({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: c.client_id, scope: "mail.read" });
+    expect(narrow.scope).toBe("mail.read");
+    expect(p.verify(narrow.access_token)?.scopes).toEqual(["mail.read"]);
+    // the grant keeps its scopes: a later refresh without scope gets them all back
+    const full = p.token({ grant_type: "refresh_token", refresh_token: narrow.refresh_token, client_id: c.client_id });
+    expect(full.scope).toBe("mail.read mail.write");
+    expect(p.verify(full.access_token)?.scopes).toEqual(["mail.read", "mail.write"]);
+    // and still can't widen past the original grant
+    expect(() => p.token({ grant_type: "refresh_token", refresh_token: full.refresh_token, client_id: c.client_id, scope: "mail.send" })).toThrow(/widen/);
+  });
+
+  it("treats a blank scope on refresh as not sent", () => {
+    const { p } = setup();
+    const uri = "https://claude.ai/api/mcp/auth_callback";
+    const c = p.register({ redirect_uris: [uri] }) as { client_id: string };
+    const code = authorize(p, c.client_id).searchParams.get("code")!;
+    const t = p.token({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: c.client_id, redirect_uri: uri });
+    for (const scope of ["", "   "]) {
+      const r = p.token({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: c.client_id, scope });
+      expect(r.scope).toBe("mail.read mail.write");
+      expect(p.verify(r.access_token)?.scopes).toEqual(["mail.read", "mail.write"]);
+      t.refresh_token = r.refresh_token;
+    }
+  });
+
   it("signs and expires blobs", () => {
     const s = sign("k", { a: 1 }, 1000);
     expect(unsign<{ a: number }>("k", s)?.a).toBe(1);
