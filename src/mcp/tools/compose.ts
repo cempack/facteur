@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { formatAddress, parseAddressList, type Address } from "../../mail/address.ts";
+import { countAddressEntries, formatAddress, parseAddressList, type Address } from "../../mail/address.ts";
 import {
   buildForwardBody,
   buildReplyBody,
@@ -29,7 +29,7 @@ const MAX_MESSAGE_BYTES = 25 * 1024 * 1024;
 function addresses(v: string | string[] | undefined, field: string): Address[] {
   if (v === undefined) return [];
   const list = parseAddressList(v);
-  const given = (Array.isArray(v) ? v : v.split(",")).filter((s) => s.trim()).length;
+  const given = countAddressEntries(v);
   if (list.length < given) throw new Error(`${field}: couldn't read every address in ${JSON.stringify(v)}`);
   return list;
 }

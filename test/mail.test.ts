@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAddressList } from "../src/mail/address.ts";
+import { countAddressEntries, parseAddressList } from "../src/mail/address.ts";
 import { buildReplyBody, pickIdentity, prefixSubject, replyRecipients, replyReferences, type Original } from "../src/mail/compose.ts";
 import { analyzeStructure, groupIds, parseId } from "../src/mail/message.ts";
 import { parseDate, toImapSearch } from "../src/mail/search.ts";
@@ -22,6 +22,16 @@ describe("ids", () => {
     expect(parseId("Folders/Work/88")).toEqual({ mailbox: "Folders/Work", uid: 88 });
     expect(() => parseId("INBOX")).toThrow();
     expect([...groupIds(["INBOX/1", "INBOX/2", "Sent/3", "INBOX/1"])]).toEqual([["INBOX", [1, 2]], ["Sent", [3]]]);
+  });
+});
+
+describe("address lists", () => {
+  it("counts a quoted name with a comma as one address", () => {
+    const input = '"Doe, John" <john@x.com>';
+    expect(countAddressEntries(input)).toBe(1);
+    expect(parseAddressList(input)).toEqual([{ name: "Doe, John", address: "john@x.com" }]);
+    expect(countAddressEntries(['"Doe, John" <john@x.com>', "bob@x.com"])).toBe(2);
+    expect(countAddressEntries("a@x.com, not-an-address")).toBe(2);
   });
 });
 
