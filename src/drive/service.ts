@@ -55,7 +55,13 @@ export function checkDrivePath(p: string): string {
   if (CONTROL.test(p)) throw new Error("Drive paths can't contain control characters");
   if (p.length > 4096) throw new Error("Drive path is too long");
   if (!p.startsWith("/")) throw new Error(`Drive paths are absolute and start with /, e.g. /my-files/${p.replace(/^-+/, "")}`);
-  const trimmed = p.length > 1 ? p.replace(/\/+$/, "") : p;
+  // strip trailing separators, but not a "/" the CLI reads as an escaped character ("a\/" is the name "a/")
+  let trimmed = p;
+  while (trimmed.length > 1 && trimmed.endsWith("/")) {
+    const backslashes = /\\*$/.exec(trimmed.slice(0, -1))![0].length;
+    if (backslashes % 2 === 1) break;
+    trimmed = trimmed.slice(0, -1);
+  }
   if (trimmed.includes("//")) throw new Error(`invalid Drive path "${p}": empty segment`);
   for (const seg of trimmed.split("/").slice(1)) {
     if (seg === ".." || seg === ".") throw new Error(`invalid Drive path "${p}": "." and ".." aren't allowed`);
