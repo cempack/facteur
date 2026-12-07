@@ -108,7 +108,11 @@ export class MailService {
     if (ids?.length) {
       const grouped = new Map<string, number[]>();
       await this.pool.withClient(async (c) => {
-        for (const [box, uids] of groupIds(ids)) grouped.set(await this.mailboxes.resolve(c, box), uids);
+        for (const [box, uids] of groupIds(ids)) {
+          // two spellings ("inbox", "INBOX") can resolve to the same mailbox: merge, don't overwrite
+          const path = await this.mailboxes.resolve(c, box);
+          grouped.set(path, [...new Set([...(grouped.get(path) ?? []), ...uids])]);
+        }
       });
       return grouped;
     }

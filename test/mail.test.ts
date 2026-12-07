@@ -80,3 +80,15 @@ describe("baseSubject", () => {
     expect(baseSubject("RE[2]: [list] Hello")).toBe("Hello");
   });
 });
+
+import { MailService } from "../src/mail/service.ts";
+describe("targets", () => {
+  it("keeps every id when two spellings resolve to the same mailbox", async () => {
+    const svc = new MailService({ bridge: { user: "u", poolSize: 1, host: "h", imapPort: 1, tls: "none", verifyTls: false, password: "p" }, identities: [] } as never);
+    await svc.close();
+    const client = { list: async () => [{ path: "INBOX", name: "INBOX", delimiter: "/", flags: new Set<string>(), specialUse: undefined }] };
+    (svc as unknown as { pool: unknown }).pool = { withClient: (fn: (c: unknown) => Promise<unknown>) => fn(client) };
+    const targets = await svc.targets(["inbox/1", "INBOX/2", "INBOX/1"], undefined, 100);
+    expect([...targets]).toEqual([["INBOX", [1, 2]]]);
+  });
+});
