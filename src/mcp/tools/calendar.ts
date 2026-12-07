@@ -54,7 +54,7 @@ export function registerCalendarTools(server: McpServer, ctx: CalendarContext) {
 }
 
 /** "+7d" / "-2w" relative to base, or anything parseDate understands */
-function when(v: string, base: Date): Date {
+export function when(v: string, base: Date): Date {
   const m = /^([+-])(\d+)\s*([dwmy])$/i.exec(v.trim());
   if (!m) return parseDate(v);
   const d = new Date(base);
@@ -62,7 +62,14 @@ function when(v: string, base: Date): Date {
   const unit = m[3]!.toLowerCase();
   if (unit === "d") d.setDate(d.getDate() + n);
   else if (unit === "w") d.setDate(d.getDate() + 7 * n);
-  else if (unit === "m") d.setMonth(d.getMonth() + n);
-  else d.setFullYear(d.getFullYear() + n);
+  else {
+    // months/years clamp to the last day of the target month (Mar 31 - 1m is Feb 28, not Mar 3)
+    const day = d.getDate();
+    d.setDate(1);
+    if (unit === "m") d.setMonth(d.getMonth() + n);
+    else d.setFullYear(d.getFullYear() + n);
+    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(day, last));
+  }
   return d;
 }

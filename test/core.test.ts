@@ -1,6 +1,7 @@
 import ICAL from "ical.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CalendarService, expand } from "../src/calendar/service.ts";
+import { when } from "../src/mcp/tools/calendar.ts";
 
 const feed = (...vevents: string[]) =>
   new ICAL.Component(ICAL.parse(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//test//EN", ...vevents, "END:VCALENDAR"].join("\r\n")));
@@ -101,6 +102,41 @@ describe("calendar expand", () => {
   });
 });
 
+describe("calendar floating times", () => {
+  it("reads floating and unknown-TZID times as Paris wall time, whatever zone the server runs in", () => {
+    const event = (dt: string) =>
+      feed(["BEGIN:VEVENT", "UID:f", dt, "DTEND:" + dt.slice(dt.indexOf(":") + 1).replace("T09", "T10"), "SUMMARY:x", "END:VEVENT"].join("\r\n"));
+    const from = new Date("2026-06-01T00:00:00Z");
+    const to = new Date("2027-01-31T00:00:00Z");
+    const before = process.env.TZ;
+    try {
+      for (const tz of ["UTC", "Asia/Tokyo"]) {
+        process.env.TZ = tz;
+        // 09:00 in Paris: CET (UTC+1) in December, CEST (UTC+2) in July
+        expect(starts(expand("c", event("DTSTART:20261207T090000"), from, to))).toEqual(["2026-12-07T08:00:00.000Z"]);
+        expect(starts(expand("c", event("DTSTART;TZID=Europe/Paris:20261207T090000"), from, to))).toEqual(["2026-12-07T08:00:00.000Z"]);
+        expect(starts(expand("c", event("DTSTART;TZID=Unknown/Zone:20261207T090000"), from, to))).toEqual(["2026-12-07T08:00:00.000Z"]);
+        expect(starts(expand("c", event("DTSTART:20260701T090000"), from, to))).toEqual(["2026-07-01T07:00:00.000Z"]);
+        // an explicit Z is still an exact instant
+        expect(starts(expand("c", event("DTSTART:20261207T090000Z"), from, to))).toEqual(["2026-12-07T09:00:00.000Z"]);
+      }
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+});
+
+describe("calendar relative dates", () => {
+  it("clamps month and year offsets to the last day of the target month", () => {
+    const mar31 = new Date(2026, 2, 31, 12);
+    expect(when("-1m", mar31)).toEqual(new Date(2026, 1, 28, 12));
+    expect(when("+1m", new Date(2026, 0, 31, 12))).toEqual(new Date(2026, 1, 28, 12));
+    expect(when("+1y", new Date(2028, 1, 29, 12))).toEqual(new Date(2029, 1, 28, 12));
+    expect(when("+1m", new Date(2026, 0, 15, 12))).toEqual(new Date(2026, 1, 15, 12));
+  });
+});
+
 describe("calendar fetch", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -116,6 +152,46 @@ describe("calendar fetch", () => {
     const svc = new CalendarService([{ name: "Work", url: "https://calendar.example.com/share/abc.ics" }]);
     await expect(svc.events(new Date("2026-12-01T00:00:00Z"), new Date("2026-12-31T00:00:00Z"))).rejects.toThrow(/isn't https/);
     expect(calls).toEqual(["https://calendar.example.com/share/abc.ics"]);
+  });
+
+  it("stops reading a feed that goes past the size cap instead of buffering it all", async () => {
+    let pulls = 0;
+    const chunk = new Uint8Array(1024 * 1024).fill(32); // 1 MiB of spaces, endless
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(new ReadableStream({ pull(c) { pulls++; c.enqueue(chunk); } }), { status: 200 })),
+    );
+    const svc = new CalendarService([{ name: "Work", url: "https://calendar.example.com/huge.ics" }]);
+    await expect(svc.events(new Date("2026-12-01T00:00:00Z"), new Date("2026-12-31T00:00:00Z"))).rejects.toThrow(/too large/);
+    expect(pulls).toBeLessThanOrEqual(22);
+  });
+
+  it("refuses a feed whose Content-Length is over the cap without reading the body", async () => {
+    let cancelled = false;
+    let pulls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            new ReadableStream({
+              pull(c) {
+                pulls++;
+                c.enqueue(new Uint8Array(10));
+                c.close();
+              },
+              cancel() {
+                cancelled = true;
+              },
+            }),
+            { status: 200, headers: { "content-length": String(50 * 1024 * 1024) } },
+          ),
+      ),
+    );
+    const svc = new CalendarService([{ name: "Work", url: "https://calendar.example.com/big.ics" }]);
+    await expect(svc.events(new Date("2026-12-01T00:00:00Z"), new Date("2026-12-31T00:00:00Z"))).rejects.toThrow(/too large/);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThanOrEqual(1);
   });
 
   it("follows an https redirect", async () => {

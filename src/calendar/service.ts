@@ -60,6 +60,31 @@ export function parseSources(value: string | undefined): CalendarSource[] {
 }
 
 const CACHE_MS = 5 * 60_000;
+const MAX_FEED_BYTES = 20 * 1024 * 1024;
+
+/** the body as text, read chunk by chunk so an oversized feed is refused without buffering it all */
+async function readCapped(res: Response, max: number): Promise<string> {
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) {
+    await res.body?.cancel();
+    throw new Error("calendar feed is too large");
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      throw new Error("calendar feed is too large");
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
 
 export class CalendarService {
   private readonly fromEnv: CalendarSource[];
@@ -147,8 +172,7 @@ export class CalendarService {
       res = await fetch(url, { headers: { accept: "text/calendar" }, redirect: "manual", signal: AbortSignal.timeout(20_000) });
     }
     if (!res.ok) throw new Error(`HTTP ${res.status} (is the share link still active?)`);
-    const body = await res.text();
-    if (body.length > 20 * 1024 * 1024) throw new Error("calendar feed is too large");
+    const body = await readCapped(res, MAX_FEED_BYTES);
     const comp = new ICAL.Component(ICAL.parse(body));
     this.cache.set(src.url, { at: Date.now(), comp });
     log.debug("calendar loaded", { calendar: src.name, events: comp.getAllSubcomponents("vevent").length });
@@ -167,7 +191,35 @@ const MAX_STEPS = 100_000;
  * An all-day end is DTEND, which is exclusive, so it anchors on the last day it covers.
  */
 function at(t: ICAL.Time, end = false): Date {
-  return t.isDate ? new Date(Date.UTC(t.year, t.month - 1, t.day - (end ? 1 : 0), 12)) : t.toJSDate();
+  if (t.isDate) return new Date(Date.UTC(t.year, t.month - 1, t.day - (end ? 1 : 0), 12));
+  // floating times (no Z, no TZID) and TZIDs without a VTIMEZONE come back as the server's local zone:
+  // they mean the family's wall clock in Paris, so read them as Europe/Paris
+  if (t.zone === ICAL.Timezone.localTimezone) return parisWallTime(t);
+  return t.toJSDate();
+}
+
+const parisFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Europe/Paris",
+  hourCycle: "h23",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "numeric",
+  second: "numeric",
+});
+
+/** the instant at which Europe/Paris shows the wall-clock time of `t` */
+function parisWallTime(t: ICAL.Time): Date {
+  const wall = Date.UTC(t.year, t.month - 1, t.day, t.hour, t.minute, t.second);
+  // Paris offset at a given instant, from its wall-clock fields
+  const offset = (ms: number) => {
+    const p = Object.fromEntries(parisFormat.formatToParts(new Date(ms)).map((x) => [x.type, Number(x.value)]));
+    return Date.UTC(p.year!, p.month! - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+  };
+  // two passes settle the offset across a DST change
+  const first = wall - offset(wall);
+  return new Date(wall - offset(first));
 }
 
 /** every occurrence of every event that overlaps [from, to) */
