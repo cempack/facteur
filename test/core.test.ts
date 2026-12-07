@@ -1,6 +1,6 @@
 import ICAL from "ical.js";
-import { describe, expect, it } from "vitest";
-import { expand } from "../src/calendar/service.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CalendarService, expand } from "../src/calendar/service.ts";
 
 const feed = (...vevents: string[]) =>
   new ICAL.Component(ICAL.parse(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//test//EN", ...vevents, "END:VCALENDAR"].join("\r\n")));
@@ -75,5 +75,63 @@ describe("calendar expand", () => {
     const from = new Date("2026-12-07T00:00:00Z");
     const to = new Date("2026-12-08T00:00:00Z");
     expect(expand("c", comp, from, to)).toEqual([]);
+  });
+
+  it("keeps an all-day event on its own calendar day whatever zone the server runs in", () => {
+    const comp = feed(
+      ["BEGIN:VEVENT", "UID:holiday", "DTSTART;VALUE=DATE:20261207", "DTEND;VALUE=DATE:20261208", "SUMMARY:holiday", "END:VEVENT"].join("\r\n"),
+    );
+    const from = new Date("2026-12-06T23:00:00Z"); // Paris midnight
+    const to = new Date("2026-12-07T23:00:00Z");
+    const before = process.env.TZ;
+    try {
+      for (const tz of ["UTC", "Asia/Tokyo", "America/New_York", "Pacific/Auckland"]) {
+        process.env.TZ = tz;
+        const [e] = expand("c", comp, from, to);
+        expect(e!.allDay).toBe(true);
+        expect(e!.start.toISOString()).toBe("2026-12-07T12:00:00.000Z");
+        expect(e!.start.toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" })).toBe("2026-12-07");
+        // the day before is not in a window starting at Paris midnight of the 7th
+        expect(expand("c", feed(["BEGIN:VEVENT", "UID:x", "DTSTART;VALUE=DATE:20261206", "DTEND;VALUE=DATE:20261207", "SUMMARY:y", "END:VEVENT"].join("\r\n")), from, to)).toEqual([]);
+      }
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+});
+
+describe("calendar fetch", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("refuses a redirect to a plain http address instead of sending the key over it", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(url);
+        return new Response(null, { status: 302, headers: { location: "http://example.com/feed.ics" } });
+      }),
+    );
+    const svc = new CalendarService([{ name: "Work", url: "https://calendar.example.com/share/abc.ics" }]);
+    await expect(svc.events(new Date("2026-12-01T00:00:00Z"), new Date("2026-12-31T00:00:00Z"))).rejects.toThrow(/isn't https/);
+    expect(calls).toEqual(["https://calendar.example.com/share/abc.ics"]);
+  });
+
+  it("follows an https redirect", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.endsWith("/old.ics")
+          ? new Response(null, { status: 301, headers: { location: "/new.ics" } })
+          : new Response(
+              ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:a", "DTSTART:20261207T090000Z", "DTEND:20261207T100000Z", "SUMMARY:hi", "END:VEVENT", "END:VCALENDAR"].join("\r\n"),
+              { status: 200 },
+            ),
+      ),
+    );
+    const svc = new CalendarService([{ name: "Work", url: "https://calendar.example.com/old.ics" }]);
+    const evs = await svc.events(new Date("2026-12-07T00:00:00Z"), new Date("2026-12-08T00:00:00Z"));
+    expect(evs.map((e) => e.title)).toEqual(["hi"]);
   });
 });
