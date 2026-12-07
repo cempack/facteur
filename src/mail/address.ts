@@ -5,6 +5,14 @@ export interface Address {
   address: string;
 }
 
+/** how many addresses the input holds as written (quoted names with commas count once; groups count their members) */
+export function countAddressEntries(input: string | string[]): number {
+  const raw = Array.isArray(input) ? input.join(", ") : input;
+  const walk = (list: ReturnType<typeof addressparser>): number =>
+    list.reduce((n, a) => n + ("group" in a && a.group ? walk(a.group) : 1), 0);
+  return walk(addressparser(raw));
+}
+
 /** "Name <a@b.c>, d@e.f" or ["a@b.c", ...] → addresses (groups flattened, invalid entries dropped) */
 export function parseAddressList(input: string | string[] | undefined): Address[] {
   if (!input) return [];
