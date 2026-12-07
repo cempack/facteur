@@ -15,7 +15,7 @@ export function registerCalendarTools(server: McpServer, ctx: CalendarContext) {
 
   const render = (e: CalEvent) => {
     const when = e.allDay
-      ? `${fmt(e.start, true)}${e.end.getTime() - e.start.getTime() > 86_400_000 ? ` → ${fmt(new Date(e.end.getTime() - 1), true)}` : ""} (all day)`
+      ? `${fmt(e.start, true)}${e.end > e.start ? ` → ${fmt(e.end, true)}` : ""} (all day)`
       : `${fmt(e.start, false)} → ${fmt(e.end, false).slice(e.start.toDateString() === e.end.toDateString() ? 11 : 0)}`;
     const lines = [`• ${when}  ${e.title}${ctx.calendar.sources.length > 1 ? `  [${e.calendar}]` : ""}${e.recurring ? "  (repeats)" : ""}`];
     if (e.location) lines.push(`  Where: ${e.location}`);

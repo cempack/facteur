@@ -136,7 +136,16 @@ export class CalendarService {
   private async load(src: CalendarSource): Promise<ICAL.Component> {
     const hit = this.cache.get(src.url);
     if (hit && Date.now() - hit.at < CACHE_MS) return hit.comp;
-    const res = await fetch(src.url, { headers: { accept: "text/calendar" }, signal: AbortSignal.timeout(20_000) });
+    // redirects are followed by hand: fetch would follow one to plain http:// and send the key in the clear
+    let url = src.url;
+    let res = await fetch(url, { headers: { accept: "text/calendar" }, redirect: "manual", signal: AbortSignal.timeout(20_000) });
+    for (let hop = 0; res.status >= 300 && res.status < 400 && res.headers.get("location"); hop++) {
+      if (hop >= 3) throw new Error("too many redirects");
+      url = new URL(res.headers.get("location")!, url).toString();
+      if (!/^https:\/\//i.test(url)) throw new Error("the share link redirects to an address that isn't https");
+      await res.body?.cancel();
+      res = await fetch(url, { headers: { accept: "text/calendar" }, redirect: "manual", signal: AbortSignal.timeout(20_000) });
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status} (is the share link still active?)`);
     const body = await res.text();
     if (body.length > 20 * 1024 * 1024) throw new Error("calendar feed is too large");
@@ -150,6 +159,17 @@ export class CalendarService {
 /** upper bound on recurrence steps walked per series (guards rules with no end) */
 const MAX_STEPS = 100_000;
 
+/**
+ * An ICAL time as an instant. All-day values (DATE) have no zone, so they're
+ * anchored at noon UTC: that keeps the same calendar day in any zone from
+ * UTC-11 to UTC+11, whatever zone the server runs in (toJSDate would use the
+ * server's local midnight, which lands on the previous day for zones east of the viewer).
+ * An all-day end is DTEND, which is exclusive, so it anchors on the last day it covers.
+ */
+function at(t: ICAL.Time, end = false): Date {
+  return t.isDate ? new Date(Date.UTC(t.year, t.month - 1, t.day - (end ? 1 : 0), 12)) : t.toJSDate();
+}
+
 /** every occurrence of every event that overlaps [from, to) */
 export function expand(calendar: string, comp: ICAL.Component, from: Date, to: Date): CalEvent[] {
   const out: CalEvent[] = [];
@@ -158,22 +178,22 @@ export function expand(calendar: string, comp: ICAL.Component, from: Date, to: D
   const overrides = new Map<string, ICAL.Event>();
   for (const v of vevents) {
     const ev = new ICAL.Event(v);
-    if (ev.isRecurrenceException()) overrides.set(`${ev.uid}|${ev.recurrenceId.toJSDate().getTime()}`, ev);
+    if (ev.isRecurrenceException()) overrides.set(`${ev.uid}|${at(ev.recurrenceId).getTime()}`, ev);
   }
   for (const v of vevents) {
     const ev = new ICAL.Event(v);
     if (ev.isRecurrenceException()) continue;
     if (!ev.isRecurring()) {
-      const s = ev.startDate.toJSDate();
-      const e = ev.endDate?.toJSDate() ?? s;
+      const s = at(ev.startDate);
+      const e = ev.endDate ? at(ev.endDate, true) : s;
       if (e > from && s < to) out.push(toEvent(calendar, ev, s, e, false));
       continue;
     }
     const it = ev.iterator();
-    const duration = (ev.endDate?.toJSDate().getTime() ?? ev.startDate.toJSDate().getTime()) - ev.startDate.toJSDate().getTime();
+    const duration = (ev.endDate ? at(ev.endDate, true).getTime() : at(ev.startDate).getTime()) - at(ev.startDate).getTime();
     // the cap counts steps from DTSTART, so a long-running series must not run out before `from`
     for (let next = it.next(), n = 0; next && n < MAX_STEPS; next = it.next(), n++) {
-      const s = next.toJSDate();
+      const s = at(next);
       if (s >= to) break;
       const e = new Date(s.getTime() + duration);
       if (e <= from) continue;
@@ -184,8 +204,8 @@ export function expand(calendar: string, comp: ICAL.Component, from: Date, to: D
   // moved or edited occurrences are checked against the window by their new time,
   // so one moved into the window from outside it still shows up, and one moved out doesn't
   for (const o of overrides.values()) {
-    const s = o.startDate.toJSDate();
-    const e = o.endDate?.toJSDate() ?? s;
+    const s = at(o.startDate);
+    const e = o.endDate ? at(o.endDate, true) : s;
     if (e > from && s < to) out.push(toEvent(calendar, o, s, e, true));
   }
   return out.filter((e) => e.status?.toUpperCase() !== "CANCELLED");
