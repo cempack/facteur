@@ -26,6 +26,8 @@ export class OAuthError extends Error {
 export interface AuthorizeRequest {
   client: Client;
   redirectUri: string;
+  /** whether the client sent redirect_uri at /authorize (RFC 6749 4.1.3 then requires it at the token endpoint) */
+  redirectUriSent: boolean;
   scopes: string[];
   state?: string;
   codeChallenge: string;
@@ -35,6 +37,7 @@ export interface AuthorizeRequest {
 interface PendingCode {
   clientId: string;
   redirectUri: string;
+  redirectUriSent: boolean;
   codeChallenge: string;
   scopes: string[];
   resource: string;
@@ -168,6 +171,7 @@ export class OAuthProvider {
     return {
       client,
       redirectUri,
+      redirectUriSent: q.redirect_uri !== undefined,
       // asking for nothing means asking for everything; the owner picks on the consent page
       scopes: requested.length ? requested : [...this.scopes],
       ...(q.state !== undefined && { state: q.state }),
@@ -185,6 +189,7 @@ export class OAuthProvider {
     this.codes.set(hash(code), {
       clientId: req.client.client_id,
       redirectUri: req.redirectUri,
+      redirectUriSent: req.redirectUriSent,
       codeChallenge: req.codeChallenge,
       scopes,
       resource: req.resource,
@@ -217,7 +222,10 @@ export class OAuthProvider {
     this.codes.delete(key);
     if (!pending || pending.expires < Date.now()) throw new OAuthError("invalid_grant", "the code is invalid or expired");
     if (pending.clientId !== client.client_id) throw new OAuthError("invalid_grant", "the code was issued to another client");
-    if (body.redirect_uri !== undefined && body.redirect_uri !== pending.redirectUri) throw new OAuthError("invalid_grant", "redirect_uri mismatch");
+    // required when it was sent at /authorize (RFC 6749 4.1.3), and must match whenever it's sent
+    if ((pending.redirectUriSent || body.redirect_uri !== undefined) && body.redirect_uri !== pending.redirectUri) {
+      throw new OAuthError("invalid_grant", "redirect_uri mismatch");
+    }
     if (!body.code_verifier || !/^[A-Za-z0-9._~-]{43,128}$/.test(body.code_verifier)) throw new OAuthError("invalid_grant", "code_verifier is missing or malformed");
     const challenge = createHash("sha256").update(body.code_verifier).digest("base64url");
     if (!safeEqual(challenge, pending.codeChallenge)) throw new OAuthError("invalid_grant", "PKCE verification failed");
