@@ -68,7 +68,11 @@ if (deps.pass.token()) {
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.once(sig, async () => {
     log.info("shutting down", { signal: sig });
-    await Promise.race([Promise.allSettled([shutdown(), mail.close(), Promise.resolve(mailer.close())]), new Promise((r) => setTimeout(r, 5_000))]);
+    // flush the audit queue last, so entries recorded just before the signal reach disk
+    await Promise.race([
+      Promise.allSettled([shutdown(), mail.close(), Promise.resolve(mailer.close())]).then(() => audit.flush()),
+      new Promise((r) => setTimeout(r, 5_000)),
+    ]);
     process.exit(0);
   });
 }
