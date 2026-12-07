@@ -4,6 +4,7 @@ import { requireBearerAuth } from "@modelcontextprotocol/express";
 import { createMcpHandler, OAuthError as McpOAuthError, OAuthErrorCode, type AuthInfo } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import type { Config } from "../config.ts";
 import { log } from "../log.ts";
 import { availableScopes, OPT_IN_SCOPES, type ToolContext } from "../mcp/context.ts";
@@ -13,7 +14,7 @@ import { OAuthStore } from "./oauth/store.ts";
 import { describe as describeActivity } from "./activity.ts";
 import { Connections, connectionsRouter } from "./connections.ts";
 import { Owner } from "./owner.ts";
-import { activityPage, consentPage, dashboardPage, errorPage, FONTS, loginPage, revealConfirmPage, revealPage, signOutPage } from "./pages.ts";
+import { activityPage, consentPage, dashboardPage, errorPage, FONTS, loginPage, revealConfirmPage, revealPage, SCRIPT, signOutPage } from "./pages.ts";
 
 type Deps = Omit<ToolContext, "client" | "scopes">;
 
@@ -39,7 +40,7 @@ export function createApp(cfg: Config, deps: Deps) {
 
   app.use((_req, res, next) => {
     res.set({
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
+      "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
       "X-Frame-Options": "DENY",
       "X-Content-Type-Options": "nosniff",
       // same-origin, not no-referrer: with no-referrer browsers send "Origin: null"
@@ -56,6 +57,12 @@ export function createApp(cfg: Config, deps: Deps) {
     res.sendFile(file);
   };
   for (const [name, file] of Object.entries(FONTS)) app.get(`/assets/${name}`, font(file));
+  // not immutable: its name doesn't change between deploys
+  const script = readFileSync(SCRIPT);
+  app.get("/assets/facteur.js", (_req, res) => {
+    res.set({ "Cache-Control": "public, max-age=3600", "Content-Type": "text/javascript; charset=utf-8" });
+    res.send(script);
+  });
 
   // ---------- health ----------
   app.get("/healthz", async (req, res) => {
@@ -253,7 +260,6 @@ export function createApp(cfg: Config, deps: Deps) {
       if (owner.mode === "password") return void res.send(loginPage("/login?next=/"));
       return void res.send(errorPage("Facteur", `This is a private MCP server. Its endpoint is ${mcpUrl}.`));
     }
-    const date = (t?: number) => (t ? new Date(t).toLocaleString("sv-SE", { timeZone: cfg.timeZone }).slice(0, 16) : "never");
     const grants = store.grants().map((g) => {
       const c = store.client(g.client_id);
       return {
@@ -261,11 +267,11 @@ export function createApp(cfg: Config, deps: Deps) {
         client: c?.client_name ?? "Unnamed app",
         redirectHost: c ? hostOf(c.redirect_uris[0] ?? "") : "?",
         scopes: g.scopes,
-        created: date(g.created_at),
-        lastUsed: date(g.last_used_at),
+        created: g.created_at,
+        ...(g.last_used_at && { lastUsed: g.last_used_at }),
       };
     });
-    res.send(dashboardPage({ account: deps.mail.account, mcpUrl, owner: who, grants, ownerMode: owner.mode, tokenEnabled: Boolean(cfg.http.apiToken) }));
+    res.send(dashboardPage({ account: deps.mail.account, mcpUrl, owner: who, grants, ownerMode: owner.mode, tokenEnabled: Boolean(cfg.http.apiToken), timeZone: cfg.timeZone }));
   });
 
   app.get("/activity", limiter(120), async (req, res) => {
@@ -274,13 +280,30 @@ export function createApp(cfg: Config, deps: Deps) {
       if (owner.mode === "password") return void res.send(loginPage(`/login?next=${encodeURIComponent(req.originalUrl)}`));
       return void res.status(403).send(errorPage("Not signed in", "Sign in first."));
     }
-    const all = (await deps.audit.recent(400)).map(describeActivity);
+    const LOADED = 400;
+    const PER_PAGE = 100;
+    const all = (await deps.audit.recent(LOADED)).map(describeActivity);
     const apps = [...new Set(all.filter((i) => i.kind !== "owner").map((i) => i.client))].slice(0, 8);
     const app_ = typeof req.query.app === "string" ? req.query.app : undefined;
     const only = typeof req.query.only === "string" ? req.query.only : undefined;
-    const items = all.filter((i) => (app_ ? i.client === app_ && i.kind !== "owner" : only === "sensitive" ? i.sensitive : only === "failed" ? !i.ok : true)).slice(0, 200);
+    const matching = all.filter((i) => (app_ ? i.client === app_ && i.kind !== "owner" : only === "sensitive" ? i.sensitive : only === "failed" ? !i.ok : true));
+    const pages = Math.max(1, Math.ceil(matching.length / PER_PAGE));
+    const n = Math.min(pages, Math.max(1, Number.parseInt(String(req.query.page ?? "1"), 10) || 1));
+    const items = matching.slice((n - 1) * PER_PAGE, n * PER_PAGE);
     const current = app_ ? `app:${app_}` : only;
-    res.send(activityPage({ items, apps, ...(current && { current }), timeZone: cfg.timeZone, owner: { owner: who, signOut: owner.mode === "password" } }));
+    const href = (to: number) => {
+      const q = new URLSearchParams({ ...(app_ ? { app: app_ } : only ? { only } : {}), ...(to > 1 && { page: String(to) }) }).toString();
+      return q ? `/activity?${q}` : "/activity";
+    };
+    const pager = {
+      from: (n - 1) * PER_PAGE + 1,
+      to: (n - 1) * PER_PAGE + items.length,
+      total: matching.length,
+      capped: all.length >= LOADED,
+      ...(n > 1 && { newer: href(n - 1) }),
+      ...(n < pages && { older: href(n + 1) }),
+    };
+    res.send(activityPage({ items, apps, ...(current && { current }), timeZone: cfg.timeZone, owner: { owner: who, signOut: owner.mode === "password" }, ...(items.length && { pager }) }));
   });
 
   app.post("/grants/:id/revoke", limiter(60), async (req, res) => {

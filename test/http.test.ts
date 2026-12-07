@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp, sameOrigin } from "../src/http/app.ts";
-import { page } from "../src/http/pages.ts";
+import { ago, page } from "../src/http/pages.ts";
 
 const req = (headers: Record<string, string>) => ({ headers }) as never;
 const BASE = "https://facteur.example.com";
@@ -17,6 +17,17 @@ describe("sameOrigin", () => {
     expect(sameOrigin(req({ origin: "null" }), BASE)).toBe(false);
     expect(sameOrigin(req({ origin: "null", referer: `${BASE}/connections` }), BASE)).toBe(true);
     expect(sameOrigin(req({ referer: "https://evil.example/x" }), BASE)).toBe(false);
+  });
+});
+
+describe("ago", () => {
+  it("reads like a person would say it", () => {
+    const now = Date.UTC(2026, 11, 7, 12);
+    expect(ago(now - 20_000, now)).toBe("just now");
+    expect(ago(now - 60_000, now)).toBe("1 minute ago");
+    expect(ago(now - 5 * 3_600_000, now)).toBe("5 hours ago");
+    expect(ago(now - 30 * 3_600_000, now)).toBe("yesterday");
+    expect(ago(now - 90 * 86_400_000, now)).toBe("3 months ago");
   });
 });
 
@@ -58,6 +69,15 @@ describe("sign out", () => {
     const own = await fetch(`${url}/logout`, { method: "POST", redirect: "manual", headers: { origin: BASE } });
     expect(own.status).toBe(303);
     expect(own.headers.get("set-cookie")).toMatch(/^facteur_owner=;.*Expires=Thu, 01 Jan 1970/);
+  });
+
+  it("serves the enhancement script from 'self', the only script source the CSP allows", async () => {
+    const url = await start();
+    const res = await fetch(`${url}/assets/facteur.js`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toMatch(/^text\/javascript/);
+    expect(res.headers.get("content-security-policy")).toContain("script-src 'self';");
+    expect(await res.text()).toContain("data-copy");
   });
 
   it("puts a sign-out form, not a link, in the masthead", () => {
