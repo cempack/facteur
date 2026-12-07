@@ -98,7 +98,9 @@ p { margin: 0; }
 .mast .name:hover { color: var(--ink); }
 .mast .addr { text-align: right; padding-bottom: 4px; }
 .mast .addr .mono { display: block; color: var(--ink-2); }
-.mast .addr a { color: var(--ink-3); font-size: 12.5px; }
+.mast .addr form { display: inline; }
+.mast .addr .signout { min-height: 44px; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: 12.5px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
+.mast .addr .signout:hover { color: var(--accent); }
 .rule { height: 0; border-top: 4px solid var(--rule); border-bottom: 1px solid var(--rule); padding-top: 3px; margin: 12px 0 0; }
 .nav { display: flex; gap: 22px; margin: 12px 0 34px; overflow-x: auto; }
 .nav a { font-stretch: 75%; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; font-size: 13px; color: var(--ink-3); text-decoration: none; padding-bottom: 6px; border-bottom: 2px solid transparent; white-space: nowrap; }
@@ -108,6 +110,7 @@ p { margin: 0; }
 
 /* ---------- type ---------- */
 h1 { font-stretch: 68%; font-weight: 800; font-size: clamp(32px, 6vw, 44px); line-height: 1; letter-spacing: -.005em; text-transform: uppercase; margin: 0 0 10px; }
+h1.title { font-stretch: 75%; font-size: 19px; line-height: 1.15; letter-spacing: .01em; margin: 0 0 6px; }
 h2 { font-stretch: 75%; font-weight: 750; font-size: 19px; line-height: 1.15; letter-spacing: .01em; text-transform: uppercase; margin: 0; }
 .lead { color: var(--ink-2); max-width: 58ch; margin-bottom: 30px; font-size: 16px; }
 .section { margin: 40px 0 14px; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--rule); padding-bottom: 8px; }
@@ -252,7 +255,7 @@ export function page(title: string, body: string, opts: PageOpts = {}): string {
   const mast = `<header>
 <div class="mast"><a class="name" href="/">Facteur</a>${
     opts.nav
-      ? `<div class="addr"><span class="mono">${esc(opts.nav.owner)}</span>${opts.nav.signOut ? `<a href="/logout">Sign out</a>` : ""}</div>`
+      ? `<div class="addr"><span class="mono">${esc(opts.nav.owner)}</span>${opts.nav.signOut ? `<form method="post" action="/logout"><button class="signout" type="submit">Sign out</button></form>` : ""}</div>`
       : ""
   }</div>
 <div class="rule"></div>
@@ -583,6 +586,21 @@ export function revealPage(o: { title: string; field: string; value: string }): 
 <span class="caps muted">${esc(o.field)}</span><h2 style="margin-top:6px">${esc(o.title)}</h2>
 <div class="sealed mono">${esc(o.value)}</div>
 <p class="hint" style="margin-top:12px">Click the value to select it. This link is now used up; close the tab when you're done.</p>
+</div>`,
+    { narrow: true },
+  );
+}
+
+// ---------- sign out (GET lands here; only the POST signs out) ----------
+
+export function signOutPage(): string {
+  return page(
+    "Sign out · Facteur",
+    `<div class="sheet">
+<h1 class="title">Close the counter?</h1>
+<p class="muted">This ends your session in this browser.</p>
+<form method="post" action="/logout" class="actions"><button class="btn primary block" type="submit">Sign out</button></form>
+<p class="foot"><a href="/">Back to Apps</a></p>
 </div>`,
     { narrow: true },
   );

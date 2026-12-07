@@ -13,7 +13,7 @@ import { OAuthStore } from "./oauth/store.ts";
 import { describe as describeActivity } from "./activity.ts";
 import { Connections, connectionsRouter } from "./connections.ts";
 import { Owner } from "./owner.ts";
-import { activityPage, consentPage, dashboardPage, errorPage, FONTS, loginPage, revealConfirmPage, revealPage } from "./pages.ts";
+import { activityPage, consentPage, dashboardPage, errorPage, FONTS, loginPage, revealConfirmPage, revealPage, signOutPage } from "./pages.ts";
 
 type Deps = Omit<ToolContext, "client" | "scopes">;
 
@@ -183,10 +183,14 @@ export function createApp(cfg: Config, deps: Deps) {
 
   // with Cloudflare Access, Access itself is the sign-in page
   app.get("/login", (_req, res) => void (owner.mode === "password" ? res.send(loginPage("/login?next=/")) : res.redirect(303, "/")));
-  app.get("/logout", (_req, res) => {
+  // signing out is a POST from our own pages: a GET (an <img>, a link on another
+  // site) must not end the session. A GET gets the button instead.
+  app.post("/logout", limiter(30), (req, res) => {
+    if (!sameOrigin(req, base)) return void res.status(403).send(errorPage("Blocked", "This form must be sent from this site."));
     owner.endSession(res);
     res.redirect(303, "/");
   });
+  app.get("/logout", (_req, res) => void res.status(405).set("Allow", "POST").send(signOutPage()));
 
   // ---------- one-time secret reveal (Pass, for apps that may not see secrets) ----------
   app.get("/reveal/:id", limiter(60), async (req, res) => {
