@@ -93,8 +93,8 @@ export class PassService {
 
   async items(vault: { shareId?: string; name?: string }, opts: { type?: string; trashed?: boolean } = {}): Promise<Record<string, unknown>[]> {
     const args = ["item", "list", "--output", "json"];
-    if (vault.shareId) args.push("--share-id", vault.shareId);
-    else if (vault.name) args.push("--vault-name", vault.name);
+    if (vault.shareId) args.push(`--share-id=${vault.shareId}`);
+    else if (vault.name) args.push(`--vault-name=${vault.name}`);
     if (opts.type) args.push("--filter-type", opts.type);
     args.push("--filter-state", opts.trashed ? "trashed" : "active");
     const key = args.join("\u0000");
@@ -107,17 +107,17 @@ export class PassService {
 
   /** the whole item, secrets included: callers must strip what the model may not see */
   async view(ref: ItemRef, reason: string): Promise<Record<string, unknown>> {
-    const out = await this.json(["item", "view", "--share-id", ref.shareId, "--item-id", ref.itemId, "--output", "json"], reason);
+    const out = await this.json(["item", "view", `--share-id=${ref.shareId}`, `--item-id=${ref.itemId}`, "--output", "json"], reason);
     return (out && typeof out === "object" ? (out as Record<string, unknown>) : {}) as Record<string, unknown>;
   }
 
   async field(ref: ItemRef, field: string, reason: string): Promise<string> {
-    return (await this.run(["item", "view", "--share-id", ref.shareId, "--item-id", ref.itemId, "--field", field], { reason })).trim();
+    return (await this.run(["item", "view", `--share-id=${ref.shareId}`, `--item-id=${ref.itemId}`, `--field=${field}`], { reason })).trim();
   }
 
   async totp(ref: ItemRef, reason: string, field?: string): Promise<{ code: string; expiresIn?: number }> {
-    const args = ["item", "totp", "--share-id", ref.shareId, "--item-id", ref.itemId, "--output", "json"];
-    if (field) args.push("--field", field);
+    const args = ["item", "totp", `--share-id=${ref.shareId}`, `--item-id=${ref.itemId}`, "--output", "json"];
+    if (field) args.push(`--field=${field}`);
     const out = await this.json(args, reason);
     const code = findString(out, ["code", "token", "totp", "value"]);
     if (!code) throw new Error("this item has no 2FA code");
@@ -143,8 +143,8 @@ export class PassService {
     const template = await this.json(["item", "create", "login", "--get-template"], reason);
     const filled = fillTemplate(template, item);
     const args = ["item", "create", "login", "--from-template", "-", "--output", "json"];
-    if (vault.shareId) args.push("--share-id", vault.shareId);
-    else if (vault.name) args.push("--vault-name", vault.name);
+    if (vault.shareId) args.push(`--share-id=${vault.shareId}`);
+    else if (vault.name) args.push(`--vault-name=${vault.name}`);
     // the template (with the password) goes over stdin, never on the command line
     const out = await this.run(args, { reason, stdin: JSON.stringify(filled) });
     this.listCache.clear();
@@ -152,15 +152,16 @@ export class PassService {
   }
 
   async update(ref: ItemRef, fields: Record<string, string>, reason: string, fieldType?: "text" | "hidden" | "totp"): Promise<void> {
-    const args = ["item", "update", "--share-id", ref.shareId, "--item-id", ref.itemId];
-    for (const [k, v] of Object.entries(fields)) args.push("--field", `${k}=${v}`);
+    const args = ["item", "update", `--share-id=${ref.shareId}`, `--item-id=${ref.itemId}`];
+    // one argv element per field: a name or value starting with "-" can't be read as a flag
+    for (const [k, v] of Object.entries(fields)) args.push(`--field=${k}=${v}`);
     if (fieldType) args.push("--field-type", fieldType);
     await this.run(args, { reason });
     this.listCache.clear();
   }
 
   async trash(ref: ItemRef, reason: string, restore = false): Promise<void> {
-    await this.run(["item", restore ? "untrash" : "trash", "--share-id", ref.shareId, "--item-id", ref.itemId], { reason });
+    await this.run(["item", restore ? "untrash" : "trash", `--share-id=${ref.shareId}`, `--item-id=${ref.itemId}`], { reason });
     this.listCache.clear();
   }
 
