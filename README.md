@@ -85,7 +85,7 @@ Facteur holds the keys to a mailbox, so it is built to be safe to expose:
 - **Know what the Drive session is.** The official Drive CLI has no token-only mode for servers, so its session file (`/data/drive/auth-session.json`, mode 0600 in a 0700 directory) holds a refresh token *and the key password for your account keys*. Anyone who gets the data volume or an unencrypted backup of it can read your Drive. Keep the volume private, or leave Drive off. Sign out with `proton-drive auth logout` in the container, or revoke the session from Proton's security settings.
 - **Email content is treated as untrusted.** Bodies and attachments are wrapped in `<email_body untrusted>` markers. The server's instructions tell the model never to act on instructions found in mail, and to draft rather than send when unsure. The send tools are annotated as destructive and open-world, so clients ask before running them.
 - **Sending is limited to your own addresses.** Mail can only go out from the addresses in `FACTEUR_FROM`.
-- **Hardened HTTP.** Responses have a strict CSP with no scripts and no framing. Requests are rate-limited per IP, forms are same-origin only, and session cookies are `HttpOnly` with `SameSite=Lax`. The container runs as the unprivileged `node` user.
+- **Hardened HTTP.** Responses have a strict CSP: no framing, and scripts only from the server itself (one small file that adds copy buttons; every page works without it). Requests are rate-limited per IP, forms (sign-out included, which is a POST) are same-origin only, and session cookies are `HttpOnly` with `SameSite=Lax`. The container runs as the unprivileged `node` user.
 - **Bridge never leaves the private network.** Bridge's self-signed TLS is accepted only because the hop is internal. Set `BRIDGE_TLS_VERIFY=true` if your Bridge has a real certificate.
 
 **Threat model in one line:** anyone who can reach the URL can register a client, but only you can approve it. Anyone holding a valid token can act on your mail within its scopes, so give apps only the scopes they need.
@@ -165,7 +165,7 @@ In Proton Calendar, go to Settings → Calendars → your calendar → Share →
 
 - **Mail:** live IMAP/SMTP status. After Bridge was signed in again, paste its new password here and Facteur reconnects. Signing Bridge itself in still happens in Bridge's own CLI.
 - **Pass:** *Connect* / *Renew for a year*. You approve a Proton sign-in link, and Facteur creates or renews its own Pass agent, saves the token in `/data/pass`, and signs your session out again.
-- **Drive:** *Sign in* shows Proton's sign-in link and the page updates when you've approved it. *Sign out* is there too.
+- **Drive:** *Sign in* shows Proton's sign-in link and the page updates when you've approved it. *Sign Drive out* is there too.
 - **Calendar:** add or remove calendar share links. They're stored in `/data/calendars.json`, mode 0600.
 
 ## Connect an app
