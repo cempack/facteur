@@ -5,6 +5,7 @@ import {
   buildForwardBody,
   buildReplyBody,
   decodeAttachment,
+  mergeReplyCc,
   pickIdentity,
   prefixSubject,
   renderBody,
@@ -164,7 +165,7 @@ export function registerComposeTools(server: McpServer, ctx: ToolContext) {
         const msg: Outgoing = {
           from: pickIdentity(ids, orig, a.from),
           to: rcpt.to,
-          cc: [...rcpt.cc, ...addresses(a.cc, "cc")],
+          cc: mergeReplyCc(rcpt.to, rcpt.cc, addresses(a.cc, "cc"), ids.map((i) => i.address)),
           bcc: addresses(a.bcc, "bcc"),
           subject: prefixSubject(orig.subject, "Re"),
           ...body,

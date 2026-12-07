@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { countAddressEntries, parseAddressList } from "../src/mail/address.ts";
-import { buildReplyBody, pickIdentity, prefixSubject, replyRecipients, replyReferences, type Original } from "../src/mail/compose.ts";
+import { buildReplyBody, mergeReplyCc, pickIdentity, prefixSubject, replyRecipients, replyReferences, type Original } from "../src/mail/compose.ts";
 import { analyzeStructure, groupIds, parseId } from "../src/mail/message.ts";
 import { parseDate, toImapSearch } from "../src/mail/search.ts";
 import { renderMessage } from "../src/mcp/format.ts";
@@ -42,6 +42,16 @@ describe("replies", () => {
     expect(replyRecipients(orig, me, false)).toEqual({ to: [{ name: "Ana", address: "ana@x.com" }], cc: [] });
     const all = replyRecipients(orig, me, true);
     expect(all.cc.map((a) => a.address)).toEqual(["bob@x.com", "carl@x.com"]);
+  });
+  it("doesn't put an extra Cc that is already on To (or me) into Cc again", () => {
+    const rcpt = replyRecipients(orig, me, true);
+    const extra = parseAddressList(["ANA@x.com", "me@example.com", "dan@x.com", "bob@x.com"]);
+    expect(mergeReplyCc(rcpt.to, rcpt.cc, extra, me.map((m) => m.address)).map((a) => a.address)).toEqual([
+      "bob@x.com",
+      "carl@x.com",
+      "dan@x.com",
+    ]);
+    expect(mergeReplyCc(rcpt.to, [], parseAddressList("ana@x.com"), me.map((m) => m.address))).toEqual([]);
   });
   it("replies from the address the mail was sent to", () => {
     expect(pickIdentity(me, orig).address).toBe("alias@example.org");

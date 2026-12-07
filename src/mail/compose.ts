@@ -107,6 +107,11 @@ export function replyRecipients(original: Original, identities: Address[], reply
   return { to, cc };
 }
 
+/** a reply's Cc plus the caller's extra Cc, without anyone already on To, on Cc, or me */
+export function mergeReplyCc(to: Address[], cc: Address[], extra: Address[], self: string[]): Address[] {
+  return dedupe([...cc, ...extra], [...self, ...to.map((t) => t.address)]);
+}
+
 export function quoteHeader(original: Original): string {
   const who = original.from[0] ? formatAddress(original.from[0]) : "someone";
   const when = original.date ? new Date(original.date).toUTCString().replace(" GMT", " UTC") : undefined;
