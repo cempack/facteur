@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { checkDrivePath, checkName, childPath, cliError, driveArgs, driveConfigFromEnv, nodeName, parseCliJson } from "../src/drive/service.ts";
+import { mkdtemp, readFile, writeFile, chmod, access } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkDrivePath, checkName, childPath, cliError, DriveService, driveArgs, driveConfigFromEnv, nodeName, parseCliJson } from "../src/drive/service.ts";
 import { fileContent } from "../src/mcp/tools/drive.ts";
 
 describe("drive paths", () => {
@@ -124,5 +127,40 @@ describe("drive output", () => {
       dir: "/srv/d",
       timeoutMs: 5_000,
     });
+  });
+});
+
+describe("drive download size guard", () => {
+  it("stops the CLI mid-transfer when the file passes the limit, even without size metadata", async () => {
+    const root = await mkdtemp(join(tmpdir(), "drive-test-"));
+    const bin = join(root, "fake-proton-drive");
+    // info reports no size; download streams 50 x 1 MB into the target dir, one chunk every 50 ms
+    await writeFile(
+      bin,
+      [
+        "#!/bin/bash",
+        'case "$2" in',
+        "  info) echo '{\"uid\":\"u1\",\"type\":\"file\",\"name\":\"big.bin\"}' ;;",
+        "  download)",
+        '    out="${@: -1}"',
+        "    for i in $(seq 1 50); do",
+        '      head -c 1048576 /dev/zero >> "$out/big.bin" || exit 1',
+        '      echo x >> "$PWD/chunks"',
+        "      sleep 0.05",
+        "    done",
+        '    touch "$PWD/finished"',
+        "    echo '{\"transferredItems\":1,\"transferredBytes\":52428800,\"skippedItems\":0,\"failedItems\":0}' ;;",
+        "esac",
+      ].join("\n"),
+    );
+    await chmod(bin, 0o755);
+    const svc = new DriveService({ bin, dir: root, timeoutMs: 10_000, transferTimeoutMs: 10_000 });
+
+    await expect(svc.download("/my-files/big.bin", 2 * 1024 * 1024)).rejects.toThrow(/over the 2\.0 MB limit/);
+
+    // the CLI was killed: it never finished, and wrote only a few chunks
+    await expect(access(join(root, "finished"))).rejects.toThrow();
+    const chunks = (await readFile(join(root, "chunks"), "utf8").catch(() => "")).split("\n").filter(Boolean).length;
+    expect(chunks).toBeLessThan(50);
   });
 });
