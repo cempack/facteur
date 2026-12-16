@@ -125,7 +125,17 @@ export class ImapPool {
     this.idle = keep;
   }
 
-  private async connect(): Promise<ImapFlow> {
+  /** Dedicated read-only signal connection, never lent to a caller. */
+  async arrivalListener(wake: () => void): Promise<ImapFlow> {
+    const client = await this.connect(true);
+    try {
+      client.on("exists", wake);
+      await client.mailboxOpen("INBOX", { readOnly: true });
+      return client;
+    } catch (e) { client.close(); throw e; }
+  }
+
+  private async connect(listen = false): Promise<ImapFlow> {
     const b = this.bridge;
     const client = new ImapFlow({
       host: b.host,
@@ -135,7 +145,8 @@ export class ImapPool {
       auth: { user: b.user, pass: b.password },
       tls: b.verifyTls ? { rejectUnauthorized: true, servername: b.host } : { rejectUnauthorized: false },
       logger: false,
-      disableAutoIdle: true,
+      disableAutoIdle: !listen,
+      ...(listen ? { maxIdleTime: 180_000 } : {}),
       connectionTimeout: 15_000,
       greetingTimeout: 15_000,
       socketTimeout: 5 * 60_000,

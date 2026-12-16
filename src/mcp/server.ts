@@ -50,8 +50,10 @@ function instructions(ctx: ToolContext): string {
 }
 
 /** one McpServer per request, exposing only what the caller's scopes allow */
-export function buildServer(ctx: ToolContext): McpServer {
-  const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION }, { instructions: instructions(ctx) });
+export function buildServer(ctx: ToolContext, arrivals = false): McpServer {
+  // Draft extension. Events methods are dispatched after the same OAuth middleware as tools.
+  const options = Object.assign({ instructions: instructions(ctx) }, arrivals ? { capabilities: { events: {}, tools: {} } } : {});
+  const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION }, options);
 
   if (ctx.scopes.has(SCOPES.read)) {
     registerReadTools(server, ctx);

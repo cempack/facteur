@@ -1,3 +1,4 @@
+import { mailEvents } from "../mail/arrival-adapter.ts";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
 import { requireBearerAuth } from "@modelcontextprotocol/express";
@@ -331,24 +332,36 @@ export function createApp(cfg: Config, deps: Deps) {
     },
   };
 
+  const arrivals = mailEvents(cfg.dataDir, deps.mail.pool, store, oauth.resource);
   const handler = createMcpHandler(
     ({ authInfo }) => {
       const client = authInfo?.clientId ?? "unknown";
       const name = client === "api-token" ? "api-token" : (store.client(client)?.client_name ?? client);
-      return buildServer({ ...deps, client: name, scopes: new Set(authInfo?.scopes ?? []) });
+      const grant = arrivals && authInfo?.token ? oauth.verify(authInfo.token)?.grantId : undefined;
+      const enabled = !!(arrivals && grant && arrivals.allowed(grant));
+      const server = buildServer({ ...deps, client: name, scopes: new Set(authInfo?.scopes ?? []) }, enabled);
+      if (enabled && arrivals && grant) arrivals.register(server, grant);
+      return server;
     },
     { responseMode: "json", legacy: "stateless", maxRequestBodySize: 40 * 1024 * 1024, onerror: (e) => log.error("mcp handler error", { error: e.message }) },
   );
   const nodeHandler = toNodeHandler(handler, { onerror: (e) => log.error("mcp adapter error", { error: e.message }), maxRequestBodySize: 40 * 1024 * 1024 });
 
   const auth = requireBearerAuth({ verifier, resourceMetadataUrl: prmUrl });
-  app.post("/mcp", limiter(600, 60_000), auth, express.json({ limit: "40mb" }), (req, res) => void nodeHandler(req, res, req.body));
+  app.post("/mcp", limiter(600, 60_000), auth, express.json({ limit: "40mb" }), async (req, res) => {
+    if (arrivals && typeof req.body?.method === "string" && req.body.method.startsWith("events/")) {
+      const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
+      const grant = token ? oauth.verify(token)?.grantId : undefined;
+      return void res.json(await arrivals.dispatch(grant, req.body));
+    }
+    return void nodeHandler(req, res, req.body);
+  });
   app.get("/mcp", auth, (_req, res) => void res.status(405).set("Allow", "POST").json({ error: "use POST" }));
   app.delete("/mcp", auth, (_req, res) => void res.sendStatus(405));
 
   app.use((_req, res) => void res.status(404).json({ error: "not found" }));
 
-  return { app, close: () => handler.close().finally(() => store.flush()) };
+  return { app, close: async () => { await arrivals?.close(); await handler.close().finally(() => store.flush()); } };
 }
 
 function basicAuth(req: Request): { id: string; secret: string } | undefined {
