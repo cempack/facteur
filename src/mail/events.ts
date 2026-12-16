@@ -23,7 +23,10 @@ export type Source = {
 };
 type Inputs = {
   dir: string; key: string; allowedHost: string; allowed: (grant: string) => boolean;
-  source: Source; post?: Post; now?: () => number;
+  source: Source; post?: Post;
+  // Owner-managed connections start paused, including on every new subscription.
+  setup?: { observe: (host:string)=>void };
+  now?: () => number;
 };
 type Credentials = { url: string; secret: string; previous?: string; rotateUntil?: number };
 type Subscription = { id:string; owner:string; credentials:string; expires:number; checked:number; validity:string; next:number };
@@ -48,6 +51,10 @@ export function publicIPv4(ip:string) {
     && !(a===169 && b===254) && !(a===172 && b>=16 && b<=31)
     && !(a===192 && (b===168 || (b===0 && (c===0 || c===2)) || (b===88 && c===99)))
     && !(a===198 && (b===18 || b===19 || (b===51 && c===100))) && !(a===203 && b===0 && c===113);
+}
+export function validEventHost(host:string) {
+  return typeof host==="string" && host.length<=253 && !isIPv4(host) &&
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host);
 }
 function endpoint(value:unknown, host:string) {
   if (typeof value !== "string" || value.length>4096 || value.includes("#") || !URL.canParse(value)) return bad();
@@ -87,6 +94,8 @@ export class Arrivals {
   private cfg:Inputs;
   private key:Buffer;
   private busy=false;
+  private tested?: { id:string; checked:number; until:number };
+  private testing=false;
   private subscribing=new Set<string>();
   constructor(opts:Inputs){
     this.cfg=opts; this.now=opts.now??Date.now;
@@ -101,7 +110,43 @@ export class Arrivals {
         validity TEXT,uid INTEGER,created INTEGER,attempt INTEGER,available INTEGER, UNIQUE(sid,validity,uid));
       CREATE INDEX IF NOT EXISTS ready ON queue(available);`);
   }
-  active(){return !!this.db.prepare("SELECT 1 FROM subs WHERE expires>? LIMIT 1").get(this.now());}
+  active(){return !!this.db.prepare("SELECT 1 FROM subs WHERE expires>? AND validity!='pending' LIMIT 1").get(this.now());}
+  private pending(owner:string){
+    const sub=this.db.prepare("SELECT * FROM subs WHERE owner=? AND validity='pending' AND expires>? LIMIT 1")
+      .get(owner,this.now()) as unknown as Subscription|undefined;
+    return this.cfg.setup && this.live(sub) ? sub : undefined;
+  }
+  phase(owner:string) {
+    const sub=this.pending(owner);
+    if(!sub)return this.active()?"live":"waiting";
+    return this.tested?.id===sub.id && this.tested.checked===sub.checked && this.tested.until>this.now()?"tested":"pending";
+  }
+  async testDelivery(owner:string){
+    const sub=this.pending(owner);
+    if(!sub || this.testing)return false;
+    this.testing=true;
+    try{
+      const eventId="evt_"+random();
+      const response=await this.send(sub.id,this.decrypt(sub),eventId,{
+        name:NAME,eventId,timestamp:iso(this.now()),cursor:null,data:{message_ref:"test_"+random()}
+      });
+      if(response.status===410)this.db.prepare("DELETE FROM subs WHERE id=? AND credentials=?").run(sub.id,sub.credentials);
+      if(response.status<200 || response.status>=300 || this.pending(owner)?.credentials!==sub.credentials)return false;
+      this.tested={id:sub.id,checked:sub.checked,until:this.now()+600_000};
+      return true;
+    }finally{this.testing=false;}
+  }
+  async confirmReceipt(owner:string){
+    const sub=this.pending(owner);
+    if(!sub || this.phase(owner)!=="tested")return false;
+    const snap=await this.cfg.source.status();
+    if(this.phase(owner)!=="tested" || this.pending(owner)?.credentials!==sub.credentials)return false;
+    const changed=this.db.prepare("UPDATE subs SET validity=?,next=? WHERE id=? AND validity='pending' AND credentials=?")
+      .run(snap.validity,snap.next,sub.id,sub.credentials);
+    this.tested=undefined;
+    return changed.changes===1;
+  }
+  clear(){this.tested=undefined;this.db.exec("DELETE FROM subs");}
   close(){ this.db.close(); }
   private encrypt(id:string,cred:Credentials){
     const iv=randomBytes(12), c=createCipheriv("aes-256-gcm",this.key,iv); c.setAAD(Buffer.from(id));
@@ -133,20 +178,37 @@ export class Arrivals {
     if(method!=="events/subscribe" && method!=="events/unsubscribe") return bad("Not found",-32601);
     if(!record(params) || params.name!==NAME || !record(params.arguments??{}) || Object.keys(params.arguments??{}).length
        || !record(params.delivery) || params.delivery.mode!=="webhook") return bad();
+    if(this.cfg.setup && !this.cfg.allowedHost){
+      if(method==="events/unsubscribe")return {};
+      keyBytes(params.delivery.secret);
+      const input=params.delivery.url;
+      if(typeof input!=="string" || input.length>4096 || !URL.canParse(input))return bad();
+      const host=new URL(input).hostname;
+      if(!validEventHost(host))return bad();
+      endpoint(input,host);
+      // Do not persist the path, query or secret. No DNS, callback or IMAP here.
+      this.cfg.setup.observe(host);
+      return bad("CallbackEndpointError",-32015,"challenge_failed");
+    }
     const url=endpoint(params.delivery.url,this.cfg.allowedHost).href;
     const id="sub_"+createHmac("sha256",this.key).update(JSON.stringify([owner,url,NAME,{}])).digest("base64url");
     if (this.subscribing.has(id)) return bad("Retry later",-32603);
     if(method==="events/unsubscribe"){
-      this.db.prepare("DELETE FROM subs WHERE id=? AND owner=?").run(id,owner); return {};
+      this.db.prepare("DELETE FROM subs WHERE id=? AND owner=?").run(id,owner);
+      if(this.tested?.id===id)this.tested=undefined;
+      return {};
     }
     const ttl=params.ttlMs??DAY;
     if(typeof ttl!=="number"||!Number.isSafeInteger(ttl)||ttl<=0||params.cursor!=null) return bad();
     const secret=params.delivery.secret; keyBytes(secret);
     const cred:Credentials={url,secret:secret as string};
+    if(this.cfg.setup && (this.subscribing.size ||
+      this.db.prepare("SELECT 1 FROM subs WHERE expires>? AND id!=? LIMIT 1").get(this.now(),id)))return bad();
     this.subscribing.add(id);
     try {
       const row=this.row(id), old=this.live(row)?this.decrypt(row):undefined;
-      const snapshot=old?null:await this.cfg.source.status();
+      const snapshot=old?null:this.cfg.setup?{validity:"pending",next:0}:await this.cfg.source.status();
+      if(!old)this.tested=undefined;
       let checked=row?.checked??0;
       if(!old||old.secret!==secret||checked+300000<=this.now()){
         const challenge=random();
@@ -221,7 +283,7 @@ export class Arrivals {
       for(const s of this.db.prepare("SELECT * FROM subs").all() as unknown as Subscription[]){
         const id=s.id;
         if(!this.live(s)){this.db.prepare("DELETE FROM subs WHERE id=?").run(id);continue;}
-        await this.scan(s);
+        if(s.validity!=="pending")await this.scan(s);
       }
       const pending=this.db.prepare("SELECT * FROM queue WHERE available BETWEEN 0 AND ? ORDER BY created LIMIT 12").all(this.now()) as unknown as Pending[];
       for(const p of pending)await this.dispatch(p);

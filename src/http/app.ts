@@ -1,4 +1,4 @@
-import { mailEvents } from "../mail/arrival-adapter.ts";
+import { eventSettings } from "./event-settings.ts";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
 import { requireBearerAuth } from "@modelcontextprotocol/express";
@@ -254,6 +254,15 @@ export function createApp(cfg: Config, deps: Deps) {
     app.use(connectionsRouter(connections, guard, bridgeHint, owner.mode === "password"));
   }
 
+  const notifications=eventSettings(cfg.dataDir,deps.mail.pool,store,oauth.resource);
+  app.post("/grants/:id/events", limiter(30), form, async (req,res)=>{
+    if(req.headers.origin!==new URL(base).origin || !(await owner.identify(req)))
+      return void res.status(403).send(errorPage("Blocked","Open this form in the signed-in dashboard."));
+    if(!await notifications.change(String(req.params.id),req.body?.proof))
+      return void res.status(409).send(errorPage("Event settings unchanged","Refresh the dashboard and check the subscription.",{href:"/",label:"Apps"}));
+    res.redirect(303,"/");
+  });
+
   // ---------- dashboard ----------
   app.get("/", async (req, res) => {
     const who = await owner.identify(req);
@@ -265,6 +274,7 @@ export function createApp(cfg: Config, deps: Deps) {
       const c = store.client(g.client_id);
       return {
         id: g.id,
+        events: notifications.panel(g.id),
         client: c?.client_name ?? "Unnamed app",
         redirectHost: c ? hostOf(c.redirect_uris[0] ?? "") : "?",
         scopes: g.scopes,
@@ -332,11 +342,11 @@ export function createApp(cfg: Config, deps: Deps) {
     },
   };
 
-  const arrivals = mailEvents(cfg.dataDir, deps.mail.pool, store, oauth.resource);
   const handler = createMcpHandler(
     ({ authInfo }) => {
       const client = authInfo?.clientId ?? "unknown";
       const name = client === "api-token" ? "api-token" : (store.client(client)?.client_name ?? client);
+      const arrivals=notifications.current;
       const grant = arrivals && authInfo?.token ? oauth.verify(authInfo.token)?.grantId : undefined;
       const enabled = !!(arrivals && grant && arrivals.allowed(grant));
       const server = buildServer({ ...deps, client: name, scopes: new Set(authInfo?.scopes ?? []) }, enabled);
@@ -349,6 +359,7 @@ export function createApp(cfg: Config, deps: Deps) {
 
   const auth = requireBearerAuth({ verifier, resourceMetadataUrl: prmUrl });
   app.post("/mcp", limiter(600, 60_000), auth, express.json({ limit: "40mb" }), async (req, res) => {
+    const arrivals=notifications.current;
     if (arrivals && typeof req.body?.method === "string" && req.body.method.startsWith("events/")) {
       const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
       const grant = token ? oauth.verify(token)?.grantId : undefined;
@@ -361,7 +372,7 @@ export function createApp(cfg: Config, deps: Deps) {
 
   app.use((_req, res) => void res.status(404).json({ error: "not found" }));
 
-  return { app, close: async () => { await arrivals?.close(); await handler.close().finally(() => store.flush()); } };
+  return { app, close: async () => { await notifications.current?.close(); await handler.close().finally(() => store.flush()); } };
 }
 
 function basicAuth(req: Request): { id: string; secret: string } | undefined {

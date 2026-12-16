@@ -455,6 +455,7 @@ ${blocks}
 // ---------- apps ----------
 
 export interface DashboardGrant {
+  events?: import("./event-settings.ts").EventPanel;
   id: string;
   client: string;
   redirectHost: string;
@@ -473,7 +474,10 @@ export function dashboardPage(o: { account: string; mcpUrl: string; owner: strin
 <div class="stamp mini-stamp" aria-hidden="true"><div class="face">${esc((g.client.trim()[0] ?? "?").toUpperCase())}</div></div>
 <div><h3>${esc(g.client)}</h3><p class="mono muted mt-1">${esc(g.redirectHost)}</p>
 <p class="small muted mt-2">Connected <time datetime="${new Date(g.created).toISOString()}">${esc(new Date(g.created).toLocaleDateString("en-GB", { timeZone: tz, day: "numeric", month: "short", year: "numeric" }))}</time>. ${g.lastUsed ? `Last used ${when(g.lastUsed, tz)}.` : "Never used yet."}</p>
-<div class="tags" aria-label="Access">${g.scopes.map((s) => `<span class="tag${SCOPE_TEXT[s]?.risky ? " care" : ""}">${esc(SCOPE_TEXT[s]?.short ?? s)}</span>`).join("")}</div></div>
+<div class="tags" aria-label="Access">${g.scopes.map((s) => `<span class="tag${SCOPE_TEXT[s]?.risky ? " care" : ""}">${esc(SCOPE_TEXT[s]?.short ?? s)}</span>`).join("")}</div>
+${g.events ? `<p class="small muted mt-2">${esc(g.events.note)}</p>
+<div class="tags">${g.events.actions.map(a=>`<form method="post" action="/grants/${esc(g.id)}/events">
+<input type="hidden" name="proof" value="${esc(a.proof)}"><button type="submit" class="btn small">${esc(a.label)}</button></form>`).join("")}</div>` : ""}</div>
 <form method="post" action="/grants/${esc(g.id)}/revoke"><button class="btn danger small" type="submit" aria-label="Disconnect ${esc(g.client)}">Disconnect</button></form></li>`,
         )
         .join("")}</ul>`

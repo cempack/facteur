@@ -6,12 +6,15 @@ import type { ImapPool } from "./imap.ts";
 import { Arrivals, type Source } from "./events.ts";
 import { log } from "../log.ts";
 
-export function mailEvents(dir:string, pool:ImapPool, store:OAuthStore, resource:string) {
-  const grantId=process.env.FACTEUR_EVENTS_GRANT_ID, allowedHost=process.env.FACTEUR_EVENTS_HOST;
-  if(!grantId || !allowedHost || process.env.FACTEUR_EVENTS_ENABLED!=="1")return;
+export function mailEvents(dir:string, pool:ImapPool, store:OAuthStore, resource:string,
+  setup?:{grantId:string;host:string;observe:(host:string)=>void;listed:()=>void}) {
+  const grantId=setup?.grantId??process.env.FACTEUR_EVENTS_GRANT_ID;
+  const allowedHost=setup?.host??process.env.FACTEUR_EVENTS_HOST;
+  if(!grantId || (!setup && (!allowedHost || process.env.FACTEUR_EVENTS_ENABLED!=="1")))return;
+  let closed=false;
   function allowed(id:string) {
     const grant=store.grants().find(g=>g.id===id);
-    return !!(grant && grant.id===grantId && grant.resource===resource && grant.refresh_expires>Date.now() &&
+    return !!(!closed && grant && grant.id===grantId && grant.resource===resource && grant.refresh_expires>Date.now() &&
         grant.scopes.includes("mail.read") && (grant.access_scopes??grant.scopes).includes("mail.read"));
   }
   const source:Source={
@@ -27,8 +30,8 @@ export function mailEvents(dir:string, pool:ImapPool, store:OAuthStore, resource
       return found;
     },{readOnly:true}),
   };
-  const events=new Arrivals({dir,source,allowedHost,allowed,key:store.secret});
-  let socket:ImapFlow|undefined, closed=false, running:Promise<void>|undefined;
+  const events=new Arrivals({dir,source,allowedHost:allowedHost??"",allowed,key:store.secret,setup});
+  let socket:ImapFlow|undefined, running:Promise<void>|undefined;
   const tick=async ()=>{
     await events.tick();
     if(closed||!events.active()||!allowed(grantId!)){socket?.close(); socket=undefined; return;}
@@ -52,13 +55,22 @@ export function mailEvents(dir:string, pool:ImapPool, store:OAuthStore, resource
   wake();
   return {
     allowed,
+    phase:(id:string)=>events.phase(id),
+    testDelivery:(id:string)=>events.testDelivery(id),
+    async confirmReceipt(id:string){
+      if(!await events.confirmReceipt(id))return false;
+      wake();
+      return true;
+    },
     register(server:McpServer, owner:string) {
       server.registerTool("resolve_mail_arrival",{
         title:"Resolve an INBOX notification",
-        description:"Convert an opaque mail.received reference to a mailbox ID. No headers, body or read flag changes.",
-        inputSchema:z.object({message_ref:z.string().regex(/^m_[a-zA-Z0-9_-]{32}$/)}),
+        description:"Convert an opaque mail.received reference to a mailbox ID. A test reference has no email. No headers, body or read flag changes.",
+        inputSchema:z.object({message_ref:z.string().regex(/^(?:m|test)_[a-zA-Z0-9_-]{32}$/)}),
         annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
       },async ({message_ref})=>{
+        if(message_ref.startsWith("test_"))
+          return {content:[{type:"text" as const,text:"Synthetic notification test. No message to retrieve."}]};
         const id=await events.lookup(owner,message_ref);
         return {content:[{type:"text" as const,text:id??"Reference expired or unavailable."}],isError:!id};
       });
@@ -70,7 +82,7 @@ export function mailEvents(dir:string, pool:ImapPool, store:OAuthStore, resource
       if(!owner||!allowed(owner))return {...result,error:{code:-32601,message:"Not available"}};
       try{
         const data=await events.rpc(owner,String(body.method),body.params);
-        if(body.method!=="events/list")wake();
+        if(body.method==="events/list")setup?.listed(); else wake();
         return {...result,result:data};
       }catch(e){
         const err=e as {code?:number;message:string;data?:unknown};
@@ -78,6 +90,6 @@ export function mailEvents(dir:string, pool:ImapPool, store:OAuthStore, resource
         return {...result,error:{code:-32603,message:"Event setup failed"}};
       }
     },
-    async close(){closed=true;clearInterval(timer);socket?.close();await running;events.close();},
+    async close(clear=false){closed=true;clearInterval(timer);socket?.close();await running;if(clear)events.clear();events.close();},
   };
 }
