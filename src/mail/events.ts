@@ -136,11 +136,24 @@ export class Arrivals {
       return true;
     }finally{this.testing=false;}
   }
-  async confirmReceipt(owner:string){
+  // Bind owner consent to this exact verified subscription, including credential rotations.
+  activationKey(owner:string){
     const sub=this.pending(owner);
-    if(!sub || this.phase(owner)!=="tested")return false;
+    if(!sub || !this.cfg.allowedHost || !Number.isSafeInteger(sub.checked) ||
+       sub.checked<=0 || sub.checked>this.now() || sub.checked>=sub.expires)return;
+    return createHmac("sha256",this.key)
+      .update(JSON.stringify(["inbox-consent",owner,this.cfg.allowedHost,sub.id,sub.checked,sub.credentials]))
+      .digest("hex");
+  }
+  async enableAlerts(owner:string,key:string,requireTest=false){
+    const sub=this.pending(owner);
+    const valid=()=>!!key && !this.testing && this.activationKey(owner)===key &&
+      (!requireTest || this.phase(owner)==="tested");
+    if(!sub || !valid())return false;
+    // Recheck the stored HTTPS destination before accessing mailbox metadata.
+    endpoint(this.decrypt(sub).url,this.cfg.allowedHost);
     const snap=await this.cfg.source.status();
-    if(this.phase(owner)!=="tested" || this.pending(owner)?.credentials!==sub.credentials)return false;
+    if(!valid())return false;
     const changed=this.db.prepare("UPDATE subs SET validity=?,next=? WHERE id=? AND validity='pending' AND credentials=?")
       .run(snap.validity,snap.next,sub.id,sub.credentials);
     this.tested=undefined;

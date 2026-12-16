@@ -71,11 +71,14 @@ export function eventSettings(dir:string,pool:ImapPool,store:OAuthStore,resource
       if(phase==="live")note+="INBOX notifications enabled. Deliveries contain only opaque references.";
       else if(phase==="waiting")note+="Ask your app to subscribe again, then reload here. Only a signed verification challenge will be sent.";
       else {
-        if(phase==="tested"){
-          note+="The receiver acknowledged the test. Enable alerts only after you see the test in your app.";
-          add("I saw the test — enable INBOX alerts","confirm");
-        } else note+="Mail stays off until you confirm receipt of a synthetic event in your app.";
-        add("Send one synthetic event","test");
+        const key=current.activationKey(id);
+        if(!key)note+="No valid verified subscription. Mail stays off.";
+        else {
+          note+="Signed verification passed. Alerts are off. Enable to send an opaque reference for each new INBOX message to this destination. No headers or body are included. This persists across renewals of this subscription until disabled, revoked or expired.";
+          if(phase==="tested")add("I saw the test — enable INBOX alerts","confirm",key);
+          else add("Enable INBOX alerts","enable",key);
+          add("Send one synthetic event","test");
+        }
       }
     }
     add("Turn off events","stop");
@@ -83,8 +86,9 @@ export function eventSettings(dir:string,pool:ImapPool,store:OAuthStore,resource
   }
   async function change(id:string,value:string) {
     if(typeof value!=="string" || !panel(id)?.actions.some(a=>a.proof===value))return false;
+    const key=current?.activationKey(id);
     const priorAction={stop:proof("stop",id),approve:proof("approve",id,pending?.host),
-      test:proof("test",id),confirm:proof("confirm",id)};
+      test:proof("test",id),confirm:proof("confirm",id,key),enable:proof("enable",id,key)};
     changing=true;
     generation=randomBytes(24).toString("hex");
     try {
@@ -115,7 +119,8 @@ export function eventSettings(dir:string,pool:ImapPool,store:OAuthStore,resource
         return true;
       }
       if(chosen.host && value===priorAction.test)return await current.testDelivery(id);
-      if(chosen.host && value===priorAction.confirm)return await current.confirmReceipt(id);
+      if(chosen.host && key && (value===priorAction.enable || value===priorAction.confirm))
+        return await current.enableAlerts(id,key,value===priorAction.confirm);
       return false;
     } catch {return false;} finally {changing=false;}
   }

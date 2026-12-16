@@ -57,8 +57,9 @@ export function mailEvents(dir:string, pool:ImapPool, store:OAuthStore, resource
     allowed,
     phase:(id:string)=>events.phase(id),
     testDelivery:(id:string)=>events.testDelivery(id),
-    async confirmReceipt(id:string){
-      if(!await events.confirmReceipt(id))return false;
+    activationKey:(id:string)=>events.activationKey(id),
+    async enableAlerts(id:string,key:string,requireTest:boolean){
+      if(!await events.enableAlerts(id,key,requireTest))return false;
       wake();
       return true;
     },
